@@ -1,313 +1,400 @@
-// Painting one frame: the backdrop, the blocks and gems, the delver with a swinging pick, chips and
-// sparks, a lamp-lit darkness that deepens with every metre, the aim cell and its mining cracks, and
-// then the HUD and its screens (drawn by hud.js over the world).
-import { GLOWCAP, LAMP, PLAYER, TILE, VIEW, tierOf } from './config.js';
-import { drawBackdrop } from './backdrop.js';
-import { createTileArt } from './tile-art.js';
-import { MODE_PLAY, MODE_PAUSED, MODE_TITLE, MODE_WON } from './game.js';
-import { drawHud, drawTitleScreen, drawPauseCard, drawEndCard, drawCollectionLog } from './hud.js';
+// The look of the mine: sky and far hills at the surface, layered rock below,
+// falling sift, the delver's lamp, and the light that dies with depth.
 
-export function createRenderer(canvas) {
-  canvas.width = VIEW.width;
-  canvas.height = VIEW.height;
-  const g = canvas.getContext('2d', { alpha: false });
-  // The dark layer is half resolution and stretched: its gradients are soft anyway, and it saves
-  // three quarters of the pixels a software rasteriser has to fill each frame.
-  const dark = document.createElement('canvas');
-  dark.width = VIEW.width / 2;
-  dark.height = VIEW.height / 2;
-  const dg = dark.getContext('2d');
-  const art = createTileArt();
+import {
+  TILE, VIEW_W, VIEW_H, WORLD_W, SURFACE_ROW, B, BLOCKS, GEMS, depthMeters,
+} from './config.js';
+import { clamp, lerp, hash2 } from './rng.js';
+import { drawDelver } from './art.js';
 
-  function visibleRange(camera) {
-    return {
-      x0: Math.floor(camera.x / TILE) - 1,
-      y0: Math.floor(camera.y / TILE) - 1,
-      x1: Math.ceil((camera.x + VIEW.width) / TILE) + 1,
-      y1: Math.ceil((camera.y + VIEW.height) / TILE) + 1,
-    };
+const WORLD_PX = VIEW_H;
+
+export class Camera {
+  constructor() {
+    this.y = 0;
+    this.target = 0;
   }
 
-  // The world is drawn in 16 by 16 tile chunks, each a canvas the size of its tiles. A chunk is
-  // painted once and blitted until a block inside it changes, so a frame costs a handful of
-  // drawImage calls instead of one per tile.
-  const CHUNK_TILES = 16;
-  const CHUNK_PX = CHUNK_TILES * TILE;
-  const chunks = new Map();
-  const CHUNK_LIMIT = 26;
+  follow(player, snap = false) {
+    const worldHeight = this.worldHeight;
+    const focus = player.centerY - VIEW_H * 0.56;
+    this.target = clamp(focus, 0, Math.max(0, worldHeight - VIEW_H));
+    if (snap) this.y = this.target;
+  }
 
-  function paintChunk(world, cx, cy) {
-    const c = document.createElement('canvas');
-    c.width = CHUNK_PX;
-    c.height = CHUNK_PX;
-    const ctx = c.getContext('2d');
-    for (let ty = 0; ty < CHUNK_TILES; ty += 1) {
-      const y = cy * CHUNK_TILES + ty;
-      if (y >= world.height) break;
-      for (let tx = 0; tx < CHUNK_TILES; tx += 1) {
-        const x = cx * CHUNK_TILES + tx;
-        if (x >= world.width) break;
-        const id = world.get(x, y);
-        if (id === 0) continue;
-        ctx.drawImage(art.tile(id, x, y), tx * TILE, ty * TILE);
-      }
+  setWorldHeight(worldHeight) {
+    this.worldHeight = worldHeight;
+  }
+
+  update(dt) {
+    const t = 1 - Math.pow(0.0008, dt);
+    this.y = lerp(this.y, this.target, t);
+  }
+}
+
+export class Renderer {
+  constructor(canvas, art) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.ctx.imageSmoothingEnabled = false;
+    this.art = art;
+    this.time = 0;
+  }
+
+  drawScene(game) {
+    const ctx = this.ctx;
+    const { camera, world } = game;
+    this.time = game.time;
+    ctx.save();
+    const shake = game.effects.shakeOffset();
+    ctx.translate(shake.x, shake.y);
+
+    this.drawBackdrop(game);
+    this.drawTiles(game);
+
+    for (const drop of world.falling) {
+      const px = drop.x * TILE;
+      const py = drop.y * TILE - camera.y;
+      if (py < -TILE || py > VIEW_H + TILE) continue;
+      ctx.save();
+      ctx.translate(px + TILE / 2, py + TILE / 2);
+      ctx.rotate(drop.drift * 0.4);
+      ctx.drawImage(this.art.tile(drop.type, drop.x | 0, Math.floor(drop.y)), -TILE / 2, -TILE / 2, TILE, TILE);
+      ctx.restore();
     }
-    return c;
+
+    this.drawGemGlows(game);
+    game.effects.draw(ctx, camera);
+    this.drawPlayer(game);
+    this.drawMiningOverlay(game);
+    this.drawLight(game);
+    ctx.restore();
+    this.drawVignette(game);
   }
 
-  function drawTiles(game) {
-    const { world, camera } = game;
-    const cx0 = Math.max(0, Math.floor(camera.x / CHUNK_PX));
-    const cy0 = Math.max(0, Math.floor(camera.y / CHUNK_PX));
-    const cx1 = Math.min(Math.ceil(world.width / CHUNK_TILES) - 1, Math.floor((camera.x + VIEW.width) / CHUNK_PX));
-    const cy1 = Math.min(Math.ceil(world.height / CHUNK_TILES) - 1, Math.floor((camera.y + VIEW.height) / CHUNK_PX));
-    for (let cy = cy0; cy <= cy1; cy += 1) {
-      for (let cx = cx0; cx <= cx1; cx += 1) {
-        const key = `${world.state.generation}:${cx},${cy}`;
-        const version = world.chunkVersion(cx, cy);
-        let entry = chunks.get(key);
-        if (!entry || entry.version !== version) {
-          if (!entry && chunks.size >= CHUNK_LIMIT) chunks.delete(chunks.keys().next().value);
-          entry = { version, canvas: paintChunk(world, cx, cy) };
-          chunks.delete(key);
-          chunks.set(key, entry);
-        } else {
-          chunks.delete(key);
-          chunks.set(key, entry);
+  // -------------------------------------------------------------- background
+
+  drawBackdrop(game) {
+    const ctx = this.ctx;
+    const cam = game.camera;
+    const row = clamp((cam.y + VIEW_H / 2) / TILE, 0, 170);
+    const deep = clamp((row - 8) / 120, 0, 1);
+    const skyTop = mixColor([28, 40, 58], [8, 10, 18], deep);
+    const skyBottom = mixColor([64, 70, 78], [4, 5, 10], deep);
+
+    const gradient = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+    gradient.addColorStop(0, rgb(skyTop));
+    gradient.addColorStop(1, rgb(skyBottom));
+    ctx.fillStyle = gradient;
+    ctx.fillRect(-20, -20, VIEW_W + 40, VIEW_H + 40);
+
+    if (cam.y < 420) this.drawSurfaceSky(cam);
+
+    // Parallax strata behind the tiles, so caves sit in front of something.
+    const offset = cam.y * 0.35;
+    for (let i = 0; i < 9; i += 1) {
+      const bandY = i * 96 - (offset % 96) + 40;
+      const alpha = 0.05 + (i % 3) * 0.03;
+      ctx.fillStyle = `rgba(150,160,190,${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(0, bandY);
+      for (let x = 0; x <= VIEW_W; x += 80) {
+        ctx.lineTo(x, bandY + Math.sin(x * 0.008 + i + this.time * 0.05) * 18);
+      }
+      ctx.lineTo(VIEW_W, bandY + 34);
+      ctx.lineTo(0, bandY + 26);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Slow dust motes drifting in the open air.
+    for (let i = 0; i < 42; i += 1) {
+      const seedX = hash2(i, 1, 101);
+      const seedY = hash2(i, 2, 103);
+      const px = (seedX * VIEW_W + Math.sin(this.time * 0.4 + i) * 14 + VIEW_W) % VIEW_W;
+      const py = ((seedY * VIEW_H + this.time * (6 + (i % 5) * 3) + offset * 0.4) % VIEW_H + VIEW_H) % VIEW_H;
+      ctx.globalAlpha = 0.12 + (i % 4) * 0.05;
+      ctx.fillStyle = '#cbd6ee';
+      ctx.fillRect(px, py, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawSurfaceSky(cam) {
+    const ctx = this.ctx;
+    const surfaceY = SURFACE_ROW * TILE - cam.y;
+    const visible = clamp(surfaceY, 0, VIEW_H);
+    if (visible <= 0) return;
+
+    const sky = ctx.createLinearGradient(0, 0, 0, surfaceY);
+    sky.addColorStop(0, '#1a2338');
+    sky.addColorStop(0.55, '#3a3f5c');
+    sky.addColorStop(1, '#6b5f5a');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, VIEW_W, visible);
+
+    // Stars, thinning toward the horizon glow.
+    for (let i = 0; i < 60; i += 1) {
+      const x = hash2(i, 4, 107) * VIEW_W;
+      const y = hash2(i, 5, 109) * surfaceY * 0.75;
+      const twinkle = 0.4 + 0.6 * Math.abs(Math.sin(this.time * 1.2 + i));
+      ctx.globalAlpha = twinkle * 0.7;
+      ctx.fillStyle = i % 7 === 0 ? '#ffd9a0' : '#dbe6ff';
+      ctx.fillRect(x, y, i % 7 === 0 ? 2 : 1, i % 7 === 0 ? 2 : 1);
+    }
+    ctx.globalAlpha = 1;
+
+    // A low moon over the mine.
+    const moonX = 1030;
+    const moonY = Math.min(surfaceY - 150, 120);
+    if (moonY > 20) {
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = '#fff3cf';
+      ctx.beginPath();
+      ctx.arc(moonX, moonY, 54, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#f4e6c4';
+      ctx.beginPath();
+      ctx.arc(moonX, moonY, 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(180,160,130,0.35)';
+      ctx.beginPath();
+      ctx.arc(moonX - 7, moonY - 5, 6, 0, Math.PI * 2);
+      ctx.arc(moonX + 8, moonY + 7, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Two ridge lines behind the mine mouth.
+    const ridgeOffset = cam.y * 0.2;
+    drawRidge(ctx, surfaceY + ridgeOffset * 0.3, '#2c3040', 0.0, 70);
+    drawRidge(ctx, surfaceY + ridgeOffset * 0.5, '#22252f', 1.7, 46);
+  }
+
+  // ------------------------------------------------------------------- tiles
+
+  drawTiles(game) {
+    const ctx = this.ctx;
+    const cam = game.camera;
+    const world = game.world;
+    const firstRow = Math.max(0, Math.floor(cam.y / TILE) - 1);
+    const lastRow = Math.min(world.h - 1, Math.floor((cam.y + VIEW_H) / TILE) + 1);
+
+    for (let y = firstRow; y <= lastRow; y += 1) {
+      for (let x = 0; x < WORLD_W; x += 1) {
+        const id = world.get(x, y);
+        if (id === B.AIR) continue;
+        const px = x * TILE;
+        const py = y * TILE - cam.y;
+        this.art.drawBlock(ctx, id, px, py, x, y);
+        if (id >= B.EMBERGLASS) {
+          // Emissive wash so a seam reads at a glance, even in a dark shaft.
+          const gem = GEMS.find((entry) => entry.block === id);
+          if (gem) {
+            ctx.globalAlpha = 0.1;
+            ctx.fillStyle = gem.colors[0];
+            ctx.fillRect(px, py, TILE, TILE);
+            ctx.globalAlpha = 0.12;
+            ctx.fillStyle = gem.glow;
+            ctx.fillRect(px + 5, py + 5, TILE - 10, TILE - 10);
+            ctx.globalAlpha = 1;
+          }
         }
-        g.drawImage(entry.canvas, Math.round(cx * CHUNK_PX - camera.x), Math.round(cy * CHUNK_PX - camera.y));
-      }
-    }
-  }
-
-  function drawDelver(game, time) {
-    const b = game.player.body;
-    const x = b.x * TILE - game.camera.x;
-    const y = b.y * TILE - game.camera.y;
-    const w = PLAYER.width * TILE;
-    const h = PLAYER.height * TILE;
-    const facing = b.facing >= 0 ? 1 : -1;
-    const mining = game.run.mining;
-    const swing = mining ? Math.sin(time * 14) * 0.9 : Math.sin(b.walk * 2.2) * 0.25;
-    if (game.run.invuln > 0 && Math.floor(time * 14) % 2 === 0) g.globalAlpha = 0.45;
-
-    g.save();
-    g.translate(x + w / 2, y + h);
-    g.scale(facing, 1);
-    // shadow
-    g.fillStyle = 'rgba(0,0,0,0.28)';
-    g.beginPath();
-    g.ellipse(0, 1, w * 0.6, 4, 0, 0, Math.PI * 2);
-    g.fill();
-    // legs and boots
-    const step = Math.sin(b.walk * 2.4) * (b.onGround ? 2.6 : 1.2);
-    g.fillStyle = '#26333f';
-    g.fillRect(-w * 0.32, -h * 0.34 + step, w * 0.26, h * 0.3);
-    g.fillRect(w * 0.06, -h * 0.34 - step, w * 0.26, h * 0.3);
-    g.fillStyle = '#d8a64a';
-    g.fillRect(-w * 0.36, -h * 0.1 + step, w * 0.34, h * 0.1);
-    g.fillRect(w * 0.04, -h * 0.1 - step, w * 0.34, h * 0.1);
-    // coat
-    g.fillStyle = '#2f7a72';
-    g.fillRect(-w * 0.4, -h * 0.72, w * 0.8, h * 0.46);
-    g.fillStyle = '#246059';
-    g.fillRect(-w * 0.4, -h * 0.42, w * 0.8, h * 0.06);
-    g.fillStyle = '#d8a64a';
-    g.fillRect(-w * 0.4, -h * 0.71, w * 0.8, h * 0.05);
-    // head and helmet
-    g.fillStyle = '#e9bd93';
-    g.beginPath();
-    g.arc(0, -h * 0.85, w * 0.34, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#39424f';
-    g.beginPath();
-    g.arc(0, -h * 0.89, w * 0.35, Math.PI, 0);
-    g.fill();
-    g.fillRect(-w * 0.35, -h * 0.9, w * 0.7, h * 0.045);
-    // lamp on the helmet, the reason anything is visible down here
-    g.fillStyle = '#ffe6a3';
-    g.beginPath();
-    g.arc(w * 0.18, -h * 0.93, w * 0.09, 0, Math.PI * 2);
-    g.fill();
-    // eye
-    g.fillStyle = '#20262e';
-    g.fillRect(w * 0.13, -h * 0.86, w * 0.07, h * 0.035);
-    // pick
-    g.save();
-    g.translate(w * 0.3, -h * 0.6);
-    g.rotate(-0.75 + swing * 1.1);
-    g.strokeStyle = '#9a6b3e';
-    g.lineWidth = Math.max(2, w * 0.09);
-    g.beginPath();
-    g.moveTo(0, 0);
-    g.lineTo(0, -h * 0.36);
-    g.stroke();
-    g.strokeStyle = '#cfd6de';
-    g.lineWidth = Math.max(2, w * 0.11);
-    g.beginPath();
-    g.moveTo(-w * 0.22, -h * 0.36);
-    g.quadraticCurveTo(0, -h * 0.48, w * 0.26, -h * 0.34);
-    g.stroke();
-    g.restore();
-    g.restore();
-    g.globalAlpha = 1;
-  }
-
-  /** Cut a soft hole in the dark layer: one baked halo sprite, scaled, never a new gradient. */
-  function punchHole(cx, cy, radius, strength) {
-    dg.globalAlpha = Math.min(1, strength);
-    dg.drawImage(art.hole(), cx - radius, cy - radius, radius * 2, radius * 2);
-    dg.globalAlpha = 1;
-  }
-
-  function drawDarkness(game) {
-    const { camera, world, player } = game;
-    const b = player.body;
-    const scale = 0.5;
-    const depth = world.depthAt(Math.floor(b.x + PLAYER.width / 2), Math.floor(b.y + PLAYER.height / 2));
-    const ambient = Math.min(LAMP.darkest, Math.max(0, 0.03 + depth / 182 * 0.8));
-    dg.setTransform(scale, 0, 0, scale, 0, 0);
-    dg.globalCompositeOperation = 'source-over';
-    dg.clearRect(0, 0, VIEW.width, VIEW.height);
-    dg.fillStyle = `rgba(6,8,18,${ambient})`;
-    dg.fillRect(0, 0, VIEW.width, VIEW.height);
-    dg.globalCompositeOperation = 'destination-out';
-    const px = (b.x + PLAYER.width / 2) * TILE - camera.x;
-    const py = (b.y + PLAYER.height * 0.55) * TILE - camera.y;
-    punchHole(px, py, LAMP.radius * TILE, 0.98);
-    const r = visibleRange(camera);
-    for (let y = r.y0; y <= r.y1; y += 1) {
-      for (let x = r.x0; x <= r.x1; x += 1) {
-        const id = world.get(x, y);
-        if (id === GLOWCAP) punchHole((x + 0.5) * TILE - camera.x, (y + 0.5) * TILE - camera.y, 5 * TILE, 0.78);
-        else if (id === 12) punchHole((x + 0.5) * TILE - camera.x, (y + 0.5) * TILE - camera.y, 3 * TILE, 0.5);
-        else {
-          const tier = tierOf(id);
-          if (tier >= 3) punchHole((x + 0.5) * TILE - camera.x, (y + 0.5) * TILE - camera.y, (1.1 + tier * 0.22) * TILE, tier === 6 ? 0.55 : 0.3);
+        if (id === B.LOAM && world.get(x, y - 1) === B.AIR) {
+          ctx.fillStyle = '#425c35';
+          ctx.fillRect(px, py, TILE, 5);
+          ctx.fillStyle = '#557a43';
+          for (let i = 0; i < 3; i += 1) {
+            const bx = px + 3 + Math.floor(hash2(x, i, 113) * (TILE - 6));
+            ctx.fillRect(bx, py - 3, 2, 3);
+          }
+        }
+        if (id === B.VOIDROCK) {
+          ctx.fillStyle = 'rgba(0,0,0,0.25)';
+          ctx.fillRect(px, py + TILE - 3, TILE, 3);
         }
       }
     }
-    dg.setTransform(1, 0, 0, 1, 0, 0);
-    dg.globalCompositeOperation = 'source-over';
-    g.drawImage(dark, 0, 0, VIEW.width, VIEW.height);
   }
 
-  /** Warm and gem-coloured light, added over the dark: baked halos, one drawImage each. */
-  function drawGlow(game) {
-    const { camera, world, player } = game;
-    const b = player.body;
-    g.save();
-    g.globalCompositeOperation = 'lighter';
-    const px = (b.x + PLAYER.width / 2) * TILE - camera.x;
-    const py = (b.y + PLAYER.height * 0.55) * TILE - camera.y;
-    const lampRadius = 4.8 * TILE;
-    g.globalAlpha = 0.55;
-    g.drawImage(art.lamp(), px - lampRadius, py - lampRadius, lampRadius * 2, lampRadius * 2);
-    g.globalAlpha = 1;
-    const r = visibleRange(camera);
-    for (let y = r.y0; y <= r.y1; y += 1) {
-      for (let x = r.x0; x <= r.x1; x += 1) {
+  drawGemGlows(game) {
+    const ctx = this.ctx;
+    const cam = game.camera;
+    const world = game.world;
+    const firstRow = Math.max(0, Math.floor(cam.y / TILE) - 1);
+    const lastRow = Math.min(world.h - 1, Math.floor((cam.y + VIEW_H) / TILE) + 1);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let y = firstRow; y <= lastRow; y += 1) {
+      for (let x = 0; x < WORLD_W; x += 1) {
         const id = world.get(x, y);
-        const tier = tierOf(id);
-        if (id !== GLOWCAP && tier === 0 && id !== 12) continue;
-        const sprite = art.glowOf(id);
-        if (!sprite) continue;
-        const radius = (id === GLOWCAP ? 3.6 : id === 12 ? 2.4 : 1.4 + tier * 0.24) * TILE;
-        const cx = (x + 0.5) * TILE - camera.x;
-        const cy = (y + 0.5) * TILE - camera.y;
-        g.globalAlpha = tier === 6 ? 0.6 : id === GLOWCAP ? 0.5 : 0.4;
-        g.drawImage(sprite, cx - radius, cy - radius, radius * 2, radius * 2);
+        if (id < B.EMBERGLASS) continue;
+        const gem = GEMS.find((entry) => entry.block === id);
+        if (!gem) continue;
+        const flicker = 0.16 + 0.1 * Math.sin(this.time * 2.2 + x * 1.7 + y);
+        const px = x * TILE + TILE / 2;
+        const py = y * TILE - cam.y + TILE / 2;
+        const radius = gem.block === B.VOIDEMERALD ? 64 : 34;
+        const glow = ctx.createRadialGradient(px, py, 0, px, py, radius);
+        glow.addColorStop(0, hexToRgba(gem.glow, flicker + 0.12));
+        glow.addColorStop(1, hexToRgba(gem.glow, 0));
+        ctx.fillStyle = glow;
+        ctx.fillRect(px - radius, py - radius, radius * 2, radius * 2);
       }
     }
-    g.globalAlpha = 1;
-    g.restore();
+    ctx.restore();
   }
 
-  function drawParticles(game) {
-    const { camera, effects } = game;
-    for (const p of effects.particles) {
-      const alpha = Math.max(0, Math.min(1, p.life / p.max));
-      g.globalAlpha = alpha;
-      if (p.glow) {
-        g.shadowColor = p.color;
-        g.shadowBlur = 8;
+  // ------------------------------------------------------------------ delver
+
+  drawPlayer(game) {
+    const ctx = this.ctx;
+    const player = game.player;
+    if (game.state === 'dead' && game.deathFade > 0.6) return;
+    const px = player.x;
+    const py = player.y - game.camera.y;
+    ctx.save();
+    if (player.invuln > 0 && Math.floor(game.time * 18) % 2 === 0) ctx.globalAlpha = 0.45;
+    drawDelver(ctx, px, py, player.w, player.h, {
+      facing: player.facing,
+      walk: player.walk,
+      mining: game.mineSwing,
+      hurt: player.hurtFlash,
+      climbing: player.climbing,
+    });
+    ctx.restore();
+  }
+
+  drawMiningOverlay(game) {
+    const ctx = this.ctx;
+    const cam = game.camera;
+    const target = game.mineTarget;
+    if (target && game.state === 'play') {
+      const px = target.x * TILE;
+      const py = target.y * TILE - cam.y;
+      const gem = GEMS.find((entry) => entry.block === game.world.get(target.x, target.y));
+      ctx.strokeStyle = 'rgba(255,233,168,0.75)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(px + 1, py + 1, TILE - 2, TILE - 2);
+      ctx.setLineDash([]);
+      const progress = game.mineProgress;
+      if (progress > 0.02) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < 4; i += 1) {
+          const seed = hash2(target.x, target.y, 131 + i);
+          ctx.beginPath();
+          ctx.moveTo(px + 8 + seed * 8, py + 5);
+          ctx.lineTo(px + 4 + seed * 18, py + 14 + seed * 4);
+          ctx.lineTo(px + 10 + seed * 10, py + 26);
+          ctx.stroke();
+        }
+        if (gem) {
+          ctx.fillStyle = gem.glow;
+          ctx.globalAlpha = 0.16 + progress * 0.2;
+          ctx.fillRect(px, py, TILE, TILE);
+          ctx.globalAlpha = 1;
+        }
       }
-      g.fillStyle = p.color;
-      g.fillRect(p.x * TILE - camera.x, p.y * TILE - camera.y, p.size, p.size);
-      g.shadowBlur = 0;
     }
-    g.globalAlpha = 1;
-    g.textAlign = 'center';
-    for (const f of effects.floaters) {
-      const alpha = Math.max(0, Math.min(1, f.life / f.max));
-      g.globalAlpha = alpha;
-      g.font = 'bold 19px "Trebuchet MS", system-ui, sans-serif';
-      g.fillStyle = 'rgba(0,0,0,0.6)';
-      g.fillText(f.label, f.x * TILE - camera.x + 1, f.y * TILE - camera.y + 1);
-      g.fillStyle = f.color;
-      g.fillText(f.label, f.x * TILE - camera.x, f.y * TILE - camera.y);
-    }
-    g.globalAlpha = 1;
-    g.textAlign = 'left';
-  }
 
-  function drawAim(game, mouse) {
-    const cell = game.cellAt(mouse.x, mouse.y);
-    if (!game.player.reaches(cell.x, cell.y)) return;
-    const x = cell.x * TILE - game.camera.x;
-    const y = cell.y * TILE - game.camera.y;
-    const id = game.world.get(cell.x, cell.y);
-    g.strokeStyle = id === 0 ? 'rgba(255,255,255,0.4)' : 'rgba(255,240,200,0.9)';
-    g.lineWidth = 2;
-    g.strokeRect(x + 1, y + 1, TILE - 2, TILE - 2);
-    const m = game.run.mining;
-    if (m && m.x === cell.x && m.y === cell.y) {
-      g.strokeStyle = 'rgba(255,255,255,0.85)';
-      g.lineWidth = 3;
-      g.beginPath();
-      g.moveTo(x + TILE * 0.2, y + TILE * 0.3);
-      g.lineTo(x + TILE * 0.45, y + TILE * 0.55);
-      g.lineTo(x + TILE * 0.3, y + TILE * 0.85);
-      g.moveTo(x + TILE * 0.7, y + TILE * 0.2);
-      g.lineTo(x + TILE * 0.55, y + TILE * 0.5);
-      g.lineTo(x + TILE * 0.78, y + TILE * 0.7);
-      g.stroke();
-      g.fillStyle = 'rgba(0,0,0,0.55)';
-      g.fillRect(x + 2, y - 8, TILE - 4, 5);
-      g.fillStyle = '#ffe6a3';
-      g.fillRect(x + 2, y - 8, (TILE - 4) * Math.min(1, m.progress / m.total), 5);
+    // Cursor pick, so the mouse reads as a tool rather than a pointer.
+    if (game.input.mouse.inside && game.state === 'play') {
+      const mx = game.input.mouse.x;
+      const my = game.input.mouse.y;
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(-0.5);
+      ctx.strokeStyle = 'rgba(214,180,120,0.9)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 14);
+      ctx.lineTo(0, -6);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(200,210,225,0.95)';
+      ctx.beginPath();
+      ctx.moveTo(-9, -10);
+      ctx.lineTo(9, -10);
+      ctx.lineTo(6, -5);
+      ctx.lineTo(-6, -5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
   }
 
-  /** Paint a whole frame for `game`, with `mouse` aiming and `best` the best score kept (0 for none). */
-  function draw(game, mouse, best) {
-    const { run, camera } = game;
-    const shake = run.shake ?? 0;
-    g.save();
-    if (shake > 0.5) g.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
-    drawBackdrop(g, camera);
-    drawTiles(game);
-    if (run.mode !== MODE_TITLE) drawDelver(game, run.time);
-    drawDarkness(game);
-    drawGlow(game);
-    if (run.mode === MODE_PLAY) drawAim(game, mouse);
-    drawParticles(game);
-    g.restore();
+  drawLight(game) {
+    const ctx = this.ctx;
+    const player = game.player;
+    const depth = clamp(depthMeters(player.row) / 300, 0, 1);
+    const px = player.centerX;
+    const py = player.y + 6 - game.camera.y;
 
-    if (run.mode === MODE_TITLE) drawTitleScreen(g, game, best);
-    else if (run.mode === MODE_PLAY) drawHud(g, game);
-    else if (run.mode === MODE_PAUSED) {
-      drawHud(g, game);
-      drawPauseCard(g, game);
-    } else if (run.mode === MODE_WON) {
-      drawHud(g, game);
-      drawEndCard(g, game, 'won', best);
-    } else {
-      drawHud(g, game);
-      drawEndCard(g, game, 'lost', best);
+    if (depth > 0.12) {
+      ctx.fillStyle = `rgba(4,6,14,${0.04 + depth * 0.26})`;
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
     }
-    if (run.logOpen && run.mode !== MODE_TITLE) drawCollectionLog(g, game);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const radius = 250 + Math.sin(this.time * 1.7) * 8;
+    const glow = ctx.createRadialGradient(px, py, 12, px, py, radius);
+    glow.addColorStop(0, `rgba(255,226,150,${0.26 + depth * 0.14})`);
+    glow.addColorStop(0.45, 'rgba(255,190,110,0.1)');
+    glow.addColorStop(1, 'rgba(255,170,90,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(px - radius, py - radius, radius * 2, radius * 2);
+    ctx.restore();
   }
 
-  return { draw };
+  drawVignette(game) {
+    if (game && game.state === 'title') return;
+    const ctx = this.ctx;
+    const gradient = ctx.createRadialGradient(
+      VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.35,
+      VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.85,
+    );
+    gradient.addColorStop(0, 'rgba(0,0,0,0)');
+    gradient.addColorStop(1, 'rgba(0,0,0,0.38)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+}
+
+function drawRidge(ctx, baseY, color, skew, height) {
+  if (baseY < -height || baseY > VIEW_H + height) return;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-40, baseY + 260);
+  for (let x = -40; x <= VIEW_W + 40; x += 40) {
+    const y = baseY - height * (0.4 + 0.6 * Math.abs(Math.sin(x * 0.006 + skew)));
+    ctx.lineTo(x, y);
+  }
+  ctx.lineTo(VIEW_W + 40, baseY + 260);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function mixColor(a, b, t) {
+  return [
+    Math.round(lerp(a[0], b[0], t)),
+    Math.round(lerp(a[1], b[1], t)),
+    Math.round(lerp(a[2], b[2], t)),
+  ];
+}
+
+function rgb(triple) {
+  return `rgb(${triple[0]},${triple[1]},${triple[2]})`;
+}
+
+function hexToRgba(hex, alpha) {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha.toFixed(3)})`;
+}
+
+export function blockColorAt(world, x, y) {
+  const id = world.get(x, y);
+  const block = BLOCKS[id];
+  return block && block.tone ? block.tone[0] : '#000000';
 }
