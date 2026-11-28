@@ -1,28 +1,68 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DEEPDELVE — a rare-ore hunt</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%230b0e18'/%3E%3Cpath d='M8 3l3 4-3 7-3-7z' fill='%2366ffd0'/%3E%3C/svg%3E">
-<style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #07080e; }
-  body { display: grid; place-items: center; }
-  #game {
-    display: block;
-    width: 100vw;
-    height: 100vh;
-    max-width: calc(100vh * 16 / 9);
-    max-height: calc(100vw * 9 / 16);
-    background: #0a0c16;
-    object-fit: contain;
-    touch-action: none;
-    cursor: crosshair;
-  }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DEEPDELVE — a voxel mine that grows richer every dawn</title>
+  <meta name="description" content="Dig a 2D voxel mine for six gems and the one Void Emerald at the floor. The deep grows richer every day.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0e16'/%3E%3Cpath d='M16 3l6 9-3 17h-6L10 12z' fill='%2339ff9e'/%3E%3Cpath d='M16 3l6 9-4 3z' fill='%23c8ffe4'/%3E%3C/svg%3E">
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: #070910;
+      overflow: hidden;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      color: #f3e8cf;
+    }
+    .frame {
+      position: relative;
+      width: min(100vw, calc(100vh * 16 / 9));
+      height: min(100vh, calc(100vw * 9 / 16));
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 217, 138, 0.15);
+      background: #05070d;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      cursor: none;
+      touch-action: none;
+    }
+    .hint {
+      position: fixed;
+      bottom: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 10px;
+      letter-spacing: 0.18em;
+      color: rgba(243, 232, 207, 0.35);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    @media (max-height: 520px) { .hint { display: none; } }
+    body.shot .hint { display: none; }
+    body.shot { cursor: none; }
+  </style>
 </head>
 <body>
-<canvas id="game" aria-label="DEEPDELVE: a 2D voxel sandbox about digging for the rarest ore in the deep"></canvas>
-<script type="module" src="./src/main.js"></script>
+  <div class="frame">
+    <canvas id="mine" width="1280" height="720" aria-label="DEEPDELVE, a 2D voxel mining game"></canvas>
+  </div>
+  <p class="hint">A / D walk · W jump &amp; climb · hold click to mine · 1–5 place · E log</p>
+  <noscript>DEEPDELVE needs JavaScript enabled.</noscript>
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>
