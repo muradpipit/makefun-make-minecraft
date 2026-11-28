@@ -1,137 +1,138 @@
-// Every DEEPDELVE sound is synthesised here, on the fly, with the Web Audio API: no files, no
-// samples. Noise bursts are picks and thuds, short tones are chimes and hurt, and low swells are the
-// deep turning over at the start of a new day. The context starts on the first gesture (the click on
-// the title screen), so a browser never blocks it.
-export function createAudio() {
-  let ctx = null;
-  let master = null;
-  let noiseBuffer = null;
-  let muted = false;
-  const lastAt = new Map();
+// A tiny WebAudio synth: no sample files, every sound is built from oscillators
+// and filtered noise. The context starts on the first click so browsers allow it.
 
-  function ensure() {
-    if (ctx) return ctx;
+export class Audio {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.muted = false;
+    this.noiseBuffer = null;
+  }
+
+  ensure() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return this.ctx;
+    }
     const Ctor = window.AudioContext || window.webkitAudioContext;
     if (!Ctor) return null;
-    ctx = new Ctor();
-    master = ctx.createGain();
-    master.gain.value = 0.55;
-    master.connect(ctx.destination);
+    this.ctx = new Ctor();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.32;
+    this.master.connect(this.ctx.destination);
+    this.noiseBuffer = this.makeNoise();
+    return this.ctx;
+  }
+
+  makeNoise() {
+    const ctx = this.ctx;
     const length = Math.floor(ctx.sampleRate * 0.6);
-    noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = noiseBuffer.getChannelData(0);
-    for (let i = 0; i < length; i += 1) data[i] = Math.random() * 2 - 1;
-    return ctx;
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < length; i += 1) {
+      const white = Math.random() * 2 - 1;
+      last = last * 0.6 + white * 0.4;
+      data[i] = last;
+    }
+    return buffer;
   }
 
-  function awake() {
-    if (muted) return null;
-    const c = ensure();
-    if (c && c.state === 'suspended') c.resume();
-    return c;
-  }
-
-  /** Drop a sound that repeats every frame unless enough time has passed. */
-  function once(key, gap, run) {
-    const now = performance.now();
-    if (now - (lastAt.get(key) ?? -1e9) < gap * 1000) return;
-    lastAt.set(key, now);
-    run();
-  }
-
-  function tone(freq, duration, type, volume, slideTo, delay = 0) {
-    const c = awake();
-    if (!c) return;
-    const at = c.currentTime + delay;
-    const osc = c.createOscillator();
-    const gain = c.createGain();
+  tone(freq, duration, opts = {}) {
+    if (this.muted) return;
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const { type = 'sine', gain = 0.25, slide = 0, delay = 0 } = opts;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(freq, at);
-    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), at + duration);
-    gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(volume, at + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
-    osc.connect(gain).connect(master);
-    osc.start(at);
-    osc.stop(at + duration + 0.02);
+    osc.frequency.setValueAtTime(freq, now);
+    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), now + duration);
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.exponentialRampToValueAtTime(gain, now + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(env).connect(this.master);
+    osc.start(now);
+    osc.stop(now + duration + 0.05);
   }
 
-  function noise(duration, volume, filterFreq, delay = 0, type = 'lowpass') {
-    const c = awake();
-    if (!c) return;
-    const at = c.currentTime + delay;
-    const src = c.createBufferSource();
-    src.buffer = noiseBuffer;
-    const filter = c.createBiquadFilter();
-    filter.type = type;
-    filter.frequency.value = filterFreq;
-    const gain = c.createGain();
-    gain.gain.setValueAtTime(volume, at);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
-    src.connect(filter).connect(gain).connect(master);
-    src.start(at);
-    src.stop(at + duration + 0.02);
+  noise(duration, opts = {}) {
+    if (this.muted) return;
+    const ctx = this.ensure();
+    if (!ctx || !this.noiseBuffer) return;
+    const { gain = 0.2, cutoff = 1200, delay = 0 } = opts;
+    const now = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = cutoff;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(gain, now);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    src.connect(filter).connect(env).connect(this.master);
+    src.start(now);
+    src.stop(now + duration + 0.02);
   }
 
-  return {
-    unlock() {
-      ensure();
-    },
-    get muted() {
-      return muted;
-    },
-    toggleMute() {
-      muted = !muted;
-      if (master) master.gain.value = muted ? 0 : 0.55;
-      return muted;
-    },
-    /** A pick biting rock, every so often while a block is mined. */
-    pick() {
-      once('pick', 0.13, () => noise(0.07, 0.16, 1400));
-    },
-    /** The block gives way: a thud, softer on loose ground. */
-    breakBlock(soft) {
-      noise(soft ? 0.16 : 0.11, soft ? 0.3 : 0.24, soft ? 700 : 1800);
-      tone(soft ? 90 : 130, 0.09, 'sine', 0.1, soft ? 60 : 90);
-    },
-    place() {
-      noise(0.06, 0.14, 2400, 0, 'bandpass');
-      tone(320, 0.05, 'square', 0.03, 260);
-    },
-    /** A found gem: a chime that climbs with the tier. */
-    gem(tier) {
-      const base = 392 * Math.pow(1.18, tier - 1);
-      tone(base, 0.35, 'triangle', 0.16, base * 1.005);
-      tone(base * 1.5, 0.5, 'triangle', 0.11, base * 1.505, 0.07);
-      tone(base * 2, 0.7, 'sine', 0.09, base * 2.01, 0.14);
-      if (tier >= 5) tone(base * 0.5, 1.2, 'sine', 0.12, base * 0.5, 0.1);
-    },
-    jump() {
-      once('jump', 0.2, () => tone(300, 0.1, 'sine', 0.05, 440));
-    },
-    land() {
-      once('land', 0.25, () => noise(0.08, 0.1, 500));
-    },
-    hurt() {
-      tone(180, 0.24, 'sawtooth', 0.11, 70);
-      noise(0.16, 0.16, 700);
-    },
-    /** The deep turning over: a low swell under a rumble. */
-    day() {
-      tone(52, 1.1, 'sine', 0.16, 38);
-      tone(78, 0.8, 'triangle', 0.05, 60, 0.15);
-      noise(0.9, 0.1, 220);
-    },
-    bloom() {
-      tone(720, 0.16, 'sine', 0.05, 1040, 0.02);
-    },
-    win() {
-      [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.55, 'triangle', 0.13, f, i * 0.11));
-      tone(261, 1.6, 'sine', 0.1, 261, 0.2);
-    },
-    lose() {
-      [330, 262, 208, 156].forEach((f, i) => tone(f, 0.5, 'sawtooth', 0.07, f * 0.98, i * 0.13));
-      noise(0.7, 0.12, 320);
-    },
-  };
+  dig(kind = 'stone') {
+    if (kind === 'loam' || kind === 'sand') {
+      this.noise(0.08, { gain: 0.12, cutoff: 700 });
+      this.tone(120, 0.07, { type: 'triangle', gain: 0.08, slide: -40 });
+    } else if (kind === 'gloam') {
+      this.noise(0.14, { gain: 0.14, cutoff: 500 });
+      this.tone(90, 0.16, { type: 'square', gain: 0.05, slide: -30 });
+    } else {
+      this.noise(0.1, { gain: 0.16, cutoff: 1600 });
+      this.tone(180, 0.09, { type: 'triangle', gain: 0.09, slide: -60 });
+    }
+  }
+
+  place() {
+    this.tone(220, 0.08, { type: 'square', gain: 0.07, slide: -60 });
+    this.noise(0.07, { gain: 0.1, cutoff: 900 });
+  }
+
+  gem(pitch, rare = false) {
+    this.tone(pitch, 0.18, { type: 'triangle', gain: 0.22 });
+    this.tone(pitch * 1.5, 0.22, { type: 'sine', gain: 0.14, delay: 0.04 });
+    if (rare) {
+      for (let i = 0; i < 4; i += 1) {
+        this.tone(pitch * (1.2 + i * 0.25), 0.3, { type: 'sine', gain: 0.12, delay: 0.08 + i * 0.07 });
+      }
+    }
+  }
+
+  hurt() {
+    this.tone(140, 0.2, { type: 'sawtooth', gain: 0.18, slide: -80 });
+    this.noise(0.16, { gain: 0.18, cutoff: 500 });
+  }
+
+  day() {
+    this.tone(392, 0.5, { type: 'sine', gain: 0.15 });
+    this.tone(523, 0.6, { type: 'sine', gain: 0.13, delay: 0.12 });
+    this.tone(659, 0.8, { type: 'sine', gain: 0.1, delay: 0.26 });
+  }
+
+  win() {
+    const notes = [523, 659, 784, 1046, 1318];
+    notes.forEach((freq, i) => {
+      this.tone(freq, 0.7, { type: 'triangle', gain: 0.2, delay: i * 0.11 });
+    });
+  }
+
+  death() {
+    this.tone(220, 0.8, { type: 'sawtooth', gain: 0.14, slide: -160 });
+    this.tone(110, 1.2, { type: 'sine', gain: 0.16, slide: -60, delay: 0.1 });
+  }
+
+  click() {
+    this.tone(660, 0.05, { type: 'square', gain: 0.05 });
+  }
+
+  toggleMute() {
+    this.muted = !this.muted;
+    return this.muted;
+  }
 }

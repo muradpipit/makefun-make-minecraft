@@ -1,93 +1,158 @@
-// The tuning numbers of DEEPDELVE in one place: the world's size, its blocks and gem tiers, the
-// delver's body, the day clock and the light. Tiles are the unit of length, seconds the unit of time.
+// DEEPDELVE — tuned constants, block table and the seven gems of the delve.
+// Everything the rest of the game needs to know about the mine lives here.
 
-/** The fixed simulation step, in seconds. */
-export const STEP = 1 / 60;
-/** The drawing surface, in pixels; the canvas is letterboxed to the window. */
-export const VIEW = { width: 1280, height: 720 };
-/** One tile on screen, in pixels. */
-export const TILE = 30;
-/** The world, in tiles: a tall shaft into a very deep, slowly shifting ground. */
-export const WORLD = { width: 56, height: 214, surface: 15 };
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
+export const TILE = 32;
 
-/** A day lasts this long, and the counter starts deep into a very long dig: the nod to day 96,024. */
-export const DAY_SECONDS = 22;
-export const START_DAY = 96024;
+export const WORLD_W = 40;
+export const WORLD_H = 172;
+export const SURFACE_ROW = 4;
+export const BOTTOM_ROW = WORLD_H - 1;
 
-export const AIR = 0;
-export const LOAM = 1;
-export const CLAY = 2;
-export const SHALE = 3;
-export const GRANITE = 4;
-export const BASALT = 5;
-export const DUSKSTONE = 6;
-export const VAULT = 7;
-export const SAND = 8;
-export const GRAVEL = 9;
-export const ROPE = 10;
-export const GLOWCAP = 11;
-export const EMBER = 12;
-export const ORE = 20; // ore blocks are ORE + tier: 21 for tier 1 up to 26 for tier 6
+// One in-game day. The deep stirs at every dawn and grows new veins.
+export const DAY_SECONDS = 75;
+export const METERS_PER_TILE = 2;
 
-/**
- * Each block kind: its name, the three shades its texture mixes, whether it is solid, whether it
- * falls when unsupported, how long it takes to mine (seconds, Infinity never) and how far it lights.
- */
-export const BLOCKS = [
-  { name: 'Air', shades: null, solid: false, loose: false, hard: 0, light: 0 },
-  { name: 'Loam', shades: ['#6c5334', '#7d6040', '#5a4429'], solid: true, loose: false, hard: 0.2, light: 0 },
-  { name: 'Claybed', shades: ['#96705b', '#a87f69', '#7c5a49'], solid: true, loose: false, hard: 0.28, light: 0 },
-  { name: 'Shale', shades: ['#53627a', '#617089', '#435067'], solid: true, loose: false, hard: 0.42, light: 0 },
-  { name: 'Granite', shades: ['#7b6066', '#8b6e74', '#654d53'], solid: true, loose: false, hard: 0.62, light: 0 },
-  { name: 'Basalt', shades: ['#424663', '#515573', '#33364d'], solid: true, loose: false, hard: 0.8, light: 0 },
-  { name: 'Duskstone', shades: ['#382f52', '#453a63', '#2a2340'], solid: true, loose: false, hard: 1.05, light: 0 },
-  { name: 'Vaultstone', shades: ['#171326', '#211b33', '#0e0b17'], solid: true, loose: false, hard: Infinity, light: 0 },
-  { name: 'Sift', shades: ['#cbb072', '#d9c084', '#b99b5f'], solid: true, loose: true, hard: 0.14, light: 0 },
-  { name: 'Rubble', shades: ['#7d7a80', '#8b878d', '#6b686e'], solid: true, loose: true, hard: 0.18, light: 0 },
-  { name: 'Rope', shades: ['#c2a05a', '#d4b371', '#a8874a'], solid: false, loose: false, hard: 0.1, light: 0 },
-  { name: 'Glowcap', shades: ['#59e0c2', '#7df0d3', '#3fbfa4'], solid: true, loose: false, hard: 0.22, light: 5 },
-  { name: 'Ember', shades: ['#ff8a3c', '#ffb15c', '#e0601f'], solid: false, loose: false, hard: Infinity, light: 3 },
-];
+export const REACH = 4.6;          // tiles the delver can swing at
+export const GRAVITY = 1650;
+export const WALK_SPEED = 185;
+export const CLIMB_SPEED = 105;
+export const JUMP_SPEED = 545;
+export const MAX_FALL = 900;
 
-/** The six tiers of gem: deeper is rarer and worth more. Tier 6 is unique in the world. */
+export const MAX_HEALTH = 5;
+export const MAX_STACK = 99;
+
+export const B = {
+  AIR: 0,
+  VOIDROCK: 1,
+  LOAM: 2,
+  SAND: 3,
+  CLAY: 4,
+  STONE: 5,
+  GLOAM: 6,
+  GRIT: 7,
+  EMBERGLASS: 8,
+  COBALTITE: 9,
+  AMARANTH: 10,
+  SUNSTONE: 11,
+  VOIDOPAL: 12,
+  STARSTEEL: 13,
+  VOIDEMERALD: 14,
+};
+
+// Palette entries carry three shades so tile art can be built from them.
+export const BLOCKS = {
+  [B.AIR]: { id: B.AIR, name: 'Air', solid: false, hardness: 0 },
+  [B.VOIDROCK]: {
+    id: B.VOIDROCK, name: 'Voidrock', solid: true, hardness: Infinity,
+    tone: ['#191725', '#211f30', '#2c2940'], rim: '#3b3654',
+  },
+  [B.LOAM]: {
+    id: B.LOAM, name: 'Loam', solid: true, hardness: 0.24, placeable: true,
+    tone: ['#6b4a2e', '#7d5735', '#5a3d26'], rim: '#8f6941',
+  },
+  [B.SAND]: {
+    id: B.SAND, name: 'Sift', solid: true, hardness: 0.16, placeable: true, falls: true,
+    tone: ['#c9ab74', '#d9bd86', '#b3955f'], rim: '#e8d3a2',
+  },
+  [B.CLAY]: {
+    id: B.CLAY, name: 'Claystone', solid: true, hardness: 0.32, placeable: true,
+    tone: ['#7c6a68', '#8d7a76', '#695957'], rim: '#a3908b',
+  },
+  [B.STONE]: {
+    id: B.STONE, name: 'Stone', solid: true, hardness: 0.46, placeable: true,
+    tone: ['#5c6270', '#6c7281', '#4b515e'], rim: '#7e8595',
+  },
+  [B.GLOAM]: {
+    id: B.GLOAM, name: 'Gloamstone', solid: true, hardness: 0.68, placeable: true,
+    tone: ['#3b3a52', '#474663', '#302f44'], rim: '#5a5878',
+  },
+  [B.GRIT]: {
+    id: B.GRIT, name: 'Grit', solid: true, hardness: 0.28, falls: true,
+    tone: ['#6c6258', '#7b7065', '#5b524a'], rim: '#8d8175',
+  },
+};
+
+// The delve's collection: six gems sorted by the depth they favour, then the
+// one-in-a-world Void Emerald that only forms at the very floor of the mine.
 export const GEMS = [
-  { tier: 1, name: 'Cinder Amber', color: '#ffb648', glow: '#ffd27a', value: 10, minDepth: 4, maxDepth: 40, count: 26 },
-  { tier: 2, name: 'Cobalt Sliver', color: '#5ea8ff', glow: '#9ccbff', value: 25, minDepth: 14, maxDepth: 72, count: 17 },
-  { tier: 3, name: 'Thorn Crystal', color: '#6ee07a', glow: '#a6ffb0', value: 60, minDepth: 32, maxDepth: 108, count: 11 },
-  { tier: 4, name: 'Sunstone', color: '#ff7a5c', glow: '#ffb08e', value: 140, minDepth: 58, maxDepth: 148, count: 7 },
-  { tier: 5, name: 'Hollow Pearl', color: '#e6b6ff', glow: '#f4d8ff', value: 320, minDepth: 92, maxDepth: 186, count: 4 },
-  { tier: 6, name: 'Void Emerald', color: '#3affc0', glow: '#c8fff0', value: 2000, minDepth: 190, maxDepth: 205, count: 1 },
+  {
+    block: B.EMBERGLASS, key: 'emberglass', name: 'Emberglass', short: 'EMBER',
+    colors: ['#ff8a3d', '#ffbe6b', '#a24a18'], glow: '#ffd08a',
+    min: 6, max: 68, base: 0.026, hardness: 0.5, value: 12, pitch: 523,
+    hint: 'Shallow seams, rows 6–68',
+  },
+  {
+    block: B.COBALTITE, key: 'cobaltite', name: 'Cobaltite', short: 'COBALT',
+    colors: ['#4b9bff', '#8fc6ff', '#24509c'], glow: '#a9d6ff',
+    min: 20, max: 104, base: 0.021, hardness: 0.56, value: 22, pitch: 622,
+    hint: 'Blue caverns, rows 20–104',
+  },
+  {
+    block: B.AMARANTH, key: 'amaranth', name: 'Amaranth', short: 'AMARANTH',
+    colors: ['#ff5fa8', '#ff9fca', '#a1295f'], glow: '#ffc2de',
+    min: 38, max: 132, base: 0.017, hardness: 0.62, value: 38, pitch: 698,
+    hint: 'Rose pockets, rows 38–132',
+  },
+  {
+    block: B.SUNSTONE, key: 'sunstone', name: 'Sunstone', short: 'SUNSTONE',
+    colors: ['#ffd447', '#fff0a8', '#b28b0d'], glow: '#fff5bf',
+    min: 60, max: 158, base: 0.012, hardness: 0.72, value: 64, pitch: 784,
+    hint: 'Warm veins, rows 60–158',
+  },
+  {
+    block: B.VOIDOPAL, key: 'voidopal', name: 'Void Opal', short: 'OPAL',
+    colors: ['#a77bff', '#d2b9ff', '#5a2eae'], glow: '#e3d2ff',
+    min: 88, max: 165, base: 0.009, hardness: 0.82, value: 105, pitch: 880,
+    hint: 'Dusk hollows, rows 88–165',
+  },
+  {
+    block: B.STARSTEEL, key: 'starsteel', name: 'Starsteel', short: 'STARSTEEL',
+    colors: ['#8ff0ff', '#d8fbff', '#318a99'], glow: '#e6feff',
+    min: 116, max: 167, base: 0.006, hardness: 0.92, value: 170, pitch: 988,
+    hint: 'Cold deeps, rows 116–167',
+  },
+  {
+    block: B.VOIDEMERALD, key: 'voidemerald', name: 'Void Emerald', short: 'VOID',
+    colors: ['#39ff9e', '#c8ffe4', '#0f7a47'], glow: '#b9ffda',
+    min: 166, max: 168, base: 0.055, hardness: 1.15, value: 999, pitch: 1245,
+    hint: 'Only at the mine floor, rows 166–168',
+  },
 ];
 
-export const ORE_BY_TIER = (tier) => ORE + tier;
-export const tierOf = (id) => (id > ORE && id <= ORE + GEMS.length ? id - ORE : 0);
+export const GEM_BY_BLOCK = new Map(GEMS.map((gem) => [gem.block, gem]));
 
-// Ore blocks get a full block definition too (solid, with a hardness that rises by tier), so the
-// miner, the collision grid and the renderer all treat them like any other block.
-for (const gem of GEMS) {
-  BLOCKS[ORE + gem.tier] = {
-    name: `${gem.name} seam`,
-    shades: [gem.color, gem.glow, '#1b1726'],
-    solid: true,
-    loose: false,
-    hard: 0.5 + gem.tier * 0.11,
-    light: 0,
-  };
+export const PLACE_SLOTS = [B.LOAM, B.SAND, B.CLAY, B.STONE, B.GLOAM];
+
+export const BLOCK_NAMES = new Map(
+  Object.values(BLOCKS).map((block) => [block.id, block.name]),
+);
+
+export function depthMeters(row) {
+  return Math.max(0, Math.round((row - SURFACE_ROW) * METERS_PER_TILE));
 }
 
-/** The blocks the delver can place, in hotbar order: keys 1 to 8. Ores are never placeable. */
-export const HOTBAR = [LOAM, CLAY, SHALE, GRANITE, SAND, GRAVEL, ROPE, GLOWCAP];
+export function gemForBlock(id) {
+  return GEM_BY_BLOCK.get(id) ?? null;
+}
 
-export const PLAYER = { width: 0.72, height: 1.55, speed: 5.2, jump: 10.4, gravity: 30, reach: 4.2, climb: 4.4 };
-export const MAX_HEARTS = 3;
-export const INVULN = 1.1;
-export const HAZE_DEPTH = 186; // below this the void haze bites, so the last gems are a gamble
-export const HAZE_EVERY = 4.2;
-/** The lamp's reach, in tiles, and the darkest the deep ever gets. */
-export const LAMP = { radius: 8.2, darkest: 0.74 };
+export function isOre(id) {
+  return GEM_BY_BLOCK.has(id);
+}
 
-/** How deep a block is, in metres: one tile is one metre. */
-export const depthOf = (y, surface) => Math.max(0, Math.round(y - surface));
+// Byte-safe deep colour used by the backdrop and by HUD meters.
+export const DEPTH_BANDS = [
+  { at: 0, name: 'SURFACE', color: '#7d8a6a' },
+  { at: 40, name: 'ROOTLINE', color: '#a5794a' },
+  { at: 90, name: 'STONEREACH', color: '#6a788c' },
+  { at: 150, name: 'GLOAMFIELD', color: '#7a6fa8' },
+  { at: 250, name: 'THE FLOOR', color: '#39ff9e' },
+];
 
-export const LOG_KEY = 'deepdelve-log-v1';
-export const BEST_KEY = 'deepdelve-best-v1';
+export function bandAt(meters) {
+  let band = DEPTH_BANDS[0];
+  for (const entry of DEPTH_BANDS) if (meters >= entry.at) band = entry;
+  return band;
+}

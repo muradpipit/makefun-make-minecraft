@@ -1,163 +1,336 @@
-// The screenshot scenes behind ?shot=title|mining|build|log. Each starts a fresh world from the seed
-// and then builds a real play state from the game's own world and rules: a worked face with the pick
-// mid-swing, a hand-dug shaft with rope and landings, seams left in the walls, the day's bloom toast
-// and the collection log. Nothing is painted that the game could not have reached by playing.
-import {
-  AIR, BLOCKS, CLAY, GEMS, GLOWCAP, GRANITE, LOAM, ORE, PLAYER, ROPE, SAND, SHALE, TILE, WORLD,
-} from './config.js';
-import { MODE_PLAY, MODE_TITLE } from './game.js';
+// Staged scenes for the entry's screenshots. Every ?shot= scene builds its
+// moment out of the game's own tiles, so a capture is a real render.
 
-/** Put the delver's feet on cell floorY, centred on column cx, and snap the camera to it. */
-function stand(game, cx, floorY) {
-  const b = game.player.body;
-  b.x = cx + 0.5 - PLAYER.width / 2;
-  b.y = floorY - PLAYER.height - 0.02;
-  b.vx = 0;
-  b.vy = 0;
-  b.onGround = true;
-  game.follow(1);
+import { TILE, B, GEMS, PLACE_SLOTS } from './config.js';
+
+function carve(game, x0, y0, x1, y1, id = B.AIR) {
+  for (let y = y0; y <= y1; y += 1) {
+    for (let x = x0; x <= x1; x += 1) game.world.set(x, y, id);
+  }
 }
 
-function carve(game, x0, y0, w, h) {
-  for (let y = y0; y < y0 + h; y += 1) for (let x = x0; x < x0 + w; x += 1) game.world.set(x, y, AIR);
+function stand(game, tileX, feetRow) {
+  const player = game.player;
+  player.x = tileX * TILE - player.w / 2;
+  player.y = feetRow * TILE - player.h - 0.5;
+  player.vx = 0;
+  player.vy = 0;
+  player.onGround = true;
+  player.fallStartY = player.y;
+  player.vy = 0;
+  player.vx = 0;
+  player.invuln = 0;
+  player.hurtFlash = 0;
+  player.health = 5;
+  game.camera.follow(player, true);
 }
 
-function fill(game, x0, y0, w, h, id) {
-  for (let y = y0; y < y0 + h; y += 1) for (let x = x0; x < x0 + w; x += 1) game.world.set(x, y, id);
+function setGems(game, counts) {
+  GEMS.forEach((gem, i) => {
+    game.gemCounts[gem.key] = counts[i] ?? 0;
+  });
 }
 
-/** A gem seam in a wall that is really solid rock, so nothing appears to float. */
-function seam(game, x, y, tier) {
-  const here = game.world.get(x, y);
-  if (here !== AIR && BLOCKS[here].solid) game.world.set(x, y, ORE + tier);
+function setInventory(game, counts) {
+  PLACE_SLOTS.forEach((id, i) => {
+    game.inventory[id] = counts[i] ?? 0;
+  });
 }
 
-function aimAt(game, cx, cy) {
-  return { x: (cx + 0.5) * TILE - game.camera.x, y: (cy + 0.5) * TILE - game.camera.y, moved: true };
+function pointMouseAt(game, tx, ty) {
+  game.input.mouse.inside = true;
+  game.input.mouse.x = (tx + 0.5) * TILE;
+  game.input.mouse.y = (ty + 0.5) * TILE - game.camera.y;
 }
 
-/** Give the run a plausible history: tiers found, a hoard, a deepest depth, a day count. */
-function presets(game, { day, deepest, found, hearts }) {
-  const run = game.run;
-  run.day = day;
-  run.dayTimer = 11.4;
-  run.deepest = deepest;
-  run.hearts = hearts;
-  run.found = found.slice();
-  run.score = found.reduce((sum, n, i) => sum + n * GEMS[i].value, 0);
-  run.time = 182;
-  run.dug = 218;
-  run.placed = 47;
-  run.carried = { [LOAM]: 21, [CLAY]: 14, [SHALE]: 26, [GRANITE]: 9, [SAND]: 12, 9: 5, [ROPE]: 6, [GLOWCAP]: 3 };
+export function setupShot(game, name) {
+  switch (name) {
+    case 'title':
+      shotTitle(game);
+      break;
+    case 'mining':
+      shotMining(game);
+      break;
+    case 'shaft':
+      shotShaft(game);
+      break;
+    case 'log':
+      shotLog(game);
+      break;
+    default:
+      game.start();
+      break;
+  }
 }
 
-/** The mining chamber: a worked face at depth, seams in both walls, rope up through the roof. */
-function miningScene(game) {
-  const target = game.world.state.ores.find((o) => o.tier === 4) ?? game.world.state.ores.find((o) => o.tier === 3) ?? game.world.state.ores[0];
-  const bx = Math.max(14, Math.min(WORLD.width - 16, target.x));
-  const by = Math.max(WORLD.surface + 40, target.y);
-  const x0 = bx - 9;
-  const y0 = by - 3;
-  carve(game, x0, y0, 18, 6);
-  fill(game, x0, y0 + 6, 18, 1, GRANITE);
+function shotTitle(game) {
+  game.toTitle(7);
+  const { world } = game;
+  // A cutaway on the right: an open shaft with seams on its walls and the
+  // delver at the bottom, so the cover shows the mine as well as the name.
+  carve(game, 30, 9, 35, 19);
+  carve(game, 31, world.surfaceRowAt(33), 34, 8);
+  carve(game, 27, 20, 38, 21, B.LOAM);
+  carve(game, 27, 22, 38, 23, B.STONE);
 
-  // The face: a stub of rock left standing in the room, the sunstone seam in it half cut.
-  fill(game, bx + 2, y0 + 3, 2, 3, GRANITE);
-  game.world.set(bx + 2, y0 + 4, ORE + 4);
-  game.world.set(bx + 3, y0 + 4, ORE + 1);
-  game.world.set(bx + 3, y0 + 5, ORE + 2);
-  // Seams in the room's own walls, left in place as a delver does.
-  seam(game, bx - 10, y0 + 2, 3);
-  seam(game, bx - 10, y0 + 3, 1);
-  seam(game, bx + 9, y0 + 1, 2);
-  seam(game, bx + 9, y0 + 4, 2);
-  seam(game, bx + 8, y0 + 0, 1);
-  // A rope out through the roof, and glowcaps on the floor for light.
-  for (let y = y0 - 24; y < y0 + 6; y += 1) game.world.set(bx - 5, y, ROPE);
-  game.world.set(bx - 8, y0 + 5, GLOWCAP);
-  game.world.set(bx + 6, y0 + 5, GLOWCAP);
-  // A built shelf with sift resting on it, holding up what would otherwise fall.
-  game.world.set(bx + 7, y0 + 4, CLAY);
-  game.world.set(bx + 8, y0 + 4, CLAY);
-  game.world.set(bx + 7, y0 + 3, SAND);
-  game.world.set(bx + 8, y0 + 3, SAND);
-  // Open a dark pocket behind the right wall so the room reads as part of a bigger deep.
-  carve(game, bx + 9, y0 - 1, 6, 10);
+  // Thick walls hold 2x2 seams so the cover reads even at contact-sheet size.
+  world.set(28, 12, B.EMBERGLASS);
+  world.set(29, 12, B.EMBERGLASS);
+  world.set(28, 13, B.EMBERGLASS);
+  world.set(29, 13, B.EMBERGLASS);
+  world.set(28, 17, B.AMARANTH);
+  world.set(29, 17, B.AMARANTH);
+  world.set(36, 15, B.COBALTITE);
+  world.set(37, 15, B.COBALTITE);
+  world.set(36, 16, B.COBALTITE);
+  world.set(37, 16, B.COBALTITE);
+  world.set(36, 11, B.SUNSTONE);
+  world.set(37, 11, B.SUNSTONE);
+  world.set(32, 8, B.VOIDOPAL);
+  world.set(33, 8, B.VOIDOPAL);
+  world.set(28, 15, B.COBALTITE);
+  world.set(29, 15, B.COBALTITE);
+  world.set(36, 18, B.AMARANTH);
+  for (let x = 27; x <= 38; x += 1) {
+    if (world.get(x, 18) === B.LOAM) world.set(x, 18, B.STONE);
+  }
 
-  stand(game, bx, y0 + 6);
-  presets(game, { day: 96027, deepest: by + 12, found: [7, 5, 3, 1, 0, 0], hearts: 2 });
-  game.run.mining = { x: bx + 2, y: y0 + 4, progress: 0.42, total: BLOCKS[ORE + 4].hard };
-  game.run.message = `Day 96,027 · the deep stirs: a Hollow Pearl vein wakes at ${by + 12} m`;
-  game.run.messageLife = 6;
-  game.run.time = 271;
-  game.effects.sparkle(bx + 2.5, y0 + 4.5, GEMS[3].glow, 10);
-  game.effects.text(bx + 0.5, y0 + 3.6, 'Sunstone +140', GEMS[3].glow);
-  return aimAt(game, bx + 2, y0 + 4);
+  stand(game, 32, 20);
+  game.camera.y = 0;
+  game.player.walk = 1.4;
+  game.player.facing = 1;
+  game.input.mouse.inside = false;
+  game.day = 3;
+  game.bestDepth = 96;
+  setGems(game, [2, 1, 0, 0, 0, 0, 0]);
 }
 
-/** The build chamber: a hand-dug shaft with rope, staggered landings, lamp caps and a roof. */
-function buildScene(game) {
-  const bx = Math.floor(WORLD.width / 2) + 4;
-  const by = WORLD.surface + 62;
-  carve(game, bx - 6, by - 30, 13, 34);
-  fill(game, bx - 6, by + 4, 13, 1, GRANITE);
-  for (let y = by - 30; y < by + 4; y += 1) game.world.set(bx, y, ROPE);
-  for (let i = 0; i < 7; i += 1) {
-    const y = by - 27 + i * 4;
-    const side = i % 2 === 0 ? -1 : 1;
-    for (let dx = 1; dx <= 4; dx += 1) {
-      game.world.set(bx + side * dx, y, i % 3 === 0 ? CLAY : GRANITE);
-      game.world.set(bx + side * dx, y + 1, LOAM);
+function shotMining(game) {
+  game.start(11);
+  const { world } = game;
+  game.dayTime = 26;
+
+  // A worked chamber: an open floor on the left, an untouched seam wall on the
+  // right, and a short step of blocks the delver placed on the way in.
+  carve(game, 13, 40, 20, 47);
+  carve(game, 15, 39, 18, 39);
+  carve(game, 12, 48, 27, 50, B.STONE);
+  for (let y = 40; y <= 47; y += 1) {
+    for (let x = 21; x <= 26; x += 1) {
+      world.set(x, y, y > 44 ? B.GLOAM : B.STONE);
     }
-    game.world.set(bx + side * 4, y - 1, GLOWCAP);
   }
-  // A few seams in the solid walls flanking the shaft, and one behind the landing.
-  seam(game, bx - 7, by - 12, 2);
-  seam(game, bx - 7, by - 11, 1);
-  seam(game, bx + 7, by - 5, 3);
-  seam(game, bx - 7, by + 1, 2);
-  // Sift resting on a clay shelf, held up by the clay under it.
-  game.world.set(bx + 5, by - 2, CLAY);
-  game.world.set(bx + 6, by - 2, CLAY);
-  game.world.set(bx + 5, by - 3, SAND);
-  game.world.set(bx + 6, by - 3, SAND);
 
-  stand(game, bx + 2, by - 15);
-  game.player.body.facing = -1;
-  presets(game, { day: 96028, deepest: by + 2, found: [11, 8, 5, 2, 1, 0], hearts: 3 });
-  game.run.slot = 5;
-  game.run.message = 'A roof of clay, a rope to the surface: the way back is a build.';
-  game.run.messageLife = 6;
-  game.run.time = 340;
-  return aimAt(game, bx + 4, by - 16);
+  // A fat cobalt seam in the right wall, three tiles from the swing, with an
+  // amaranth pocket behind it and emberglass glinting higher up.
+  world.set(21, 46, B.COBALTITE);
+  world.set(21, 45, B.COBALTITE);
+  world.set(21, 47, B.COBALTITE);
+  world.set(21, 44, B.COBALTITE);
+  world.set(22, 46, B.COBALTITE);
+  world.set(22, 45, B.COBALTITE);
+  world.set(22, 47, B.COBALTITE);
+  world.set(22, 44, B.AMARANTH);
+  world.set(23, 45, B.AMARANTH);
+  world.set(23, 46, B.COBALTITE);
+  world.set(26, 42, B.EMBERGLASS);
+  world.set(12, 45, B.EMBERGLASS);
+  world.set(12, 46, B.EMBERGLASS);
+  world.set(18, 39, B.COBALTITE);
+  world.set(19, 39, B.EMBERGLASS);
+
+  // The player's own build: a step of loam and a patched stone lip.
+  world.set(14, 47, B.LOAM);
+  world.set(15, 47, B.LOAM);
+  world.set(16, 47, B.LOAM);
+  world.set(19, 44, B.STONE);
+  world.set(13, 43, B.STONE);
+  world.set(13, 44, B.STONE);
+
+  // Loose sift dropping from the roof, so the mine feels alive.
+  world.set(14, 40, B.AIR);
+  world.falling.push({ x: 14, type: B.SAND, y: 41.3, vy: 90, spin: 1, drift: 0.04 });
+  world.falling.push({ x: 15, type: B.GRIT, y: 40.6, vy: 60, spin: -1, drift: -0.03 });
+
+  stand(game, 17, 48);
+  game.player.facing = 1;
+  game.day = 4;
+  game.bestDepth = 96;
+  setGems(game, [3, 2, 0, 0, 0, 0, 0]);
+  setInventory(game, [14, 6, 4, 22, 9]);
+  game.selected = 3;
+  game.stats.mined = 46;
+  game.stats.placed = 17;
+
+  game.mineTarget = { x: 21, y: 46 };
+  game.mineProgress = 0.58;
+  game.mineSwing = 2.4;
+  game.shotFreeze = true;
+  pointMouseAt(game, 21, 46);
+
+  const px = 21.5 * TILE;
+  const py = 46.5 * TILE;
+  game.effects.burst(px, py, GEMS[1].colors, 9, { speed: 90, life: 1.6, glow: true });
+  game.effects.floatText(px + 6, py - 12, '+1 Cobaltite', GEMS[1].colors[1]);
+  game.toast('Cobaltite +1  ·  22 value', GEMS[1].colors[1]);
+  game.toast('A Cobaltite vein blooms in the fresh rock!', GEMS[1].glow);
+
+  let spark = 0;
+  game.shotTick = (g, dt) => {
+    spark += dt;
+    if (spark > 0.4) {
+      spark = 0;
+      g.effects.burst(px, py, GEMS[1].colors, 2, {
+        speed: 45, life: 0.7, gravity: 120, size: 2, glow: true,
+      });
+    }
+    g.mineProgress = 0.58;
+    g.mineSwing = 2.4;
+    g.mineTarget = { x: 21, y: 46 };
+  };
 }
 
-/** The log shot: the mining chamber with a deep run's collection opened over it. */
-function logScene(game) {
-  const mouse = miningScene(game);
-  game.run.found = [14, 9, 6, 3, 1, 0];
-  game.run.score = 14 * 10 + 9 * 25 + 6 * 60 + 3 * 140 + 1 * 320;
-  game.run.day = 96031;
-  game.run.deepest = 173;
-  game.run.logOpen = true;
-  game.run.messageLife = 0;
-  return mouse;
+function shotShaft(game) {
+  game.start(23);
+  const { world } = game;
+  const cx = 10;
+
+  // The bottom of the mine, kept left of the hotbar so the voidrock floor and
+  // the last emerald are not hidden by the interface.
+  carve(game, 4, 158, 18, 168);
+  carve(game, 8, 146, 11, 157);
+  carve(game, 12, 162, 16, 164);
+  carve(game, 4, 165, 7, 165, B.STONE);
+  carve(game, 4, 166, 5, 166, B.STONE);
+
+  // A pillar and a shelf break up the cavern.
+  carve(game, 16, 166, 16, 168, B.GLOAM);
+  carve(game, 6, 161, 7, 161, B.GLOAM);
+
+  // Fill the natural caves on the right into a solid deep face, then reopen a
+  // single ore pocket so the frame is not half empty.
+  for (let y = 150; y <= 168; y += 1) {
+    for (let x = 19; x < 40; x += 1) {
+      if (world.get(x, y) === B.AIR) {
+        world.set(x, y, y > 161 ? B.GLOAM : B.STONE);
+      }
+    }
+  }
+  carve(game, 24, 157, 28, 160);
+  world.set(23, 158, B.VOIDOPAL);
+  world.set(23, 159, B.VOIDOPAL);
+  world.set(29, 158, B.STARSTEEL);
+  world.set(29, 159, B.STARSTEEL);
+  world.set(26, 160, B.SUNSTONE);
+
+  // Bold seams on the face beside the delver.
+  world.set(19, 158, B.STARSTEEL);
+  world.set(20, 158, B.STARSTEEL);
+  world.set(19, 159, B.STARSTEEL);
+  world.set(20, 159, B.STARSTEEL);
+  world.set(19, 163, B.VOIDOPAL);
+  world.set(20, 163, B.VOIDOPAL);
+  world.set(19, 164, B.VOIDOPAL);
+  world.set(20, 164, B.VOIDOPAL);
+  world.set(22, 152, B.SUNSTONE);
+  world.set(22, 153, B.SUNSTONE);
+  for (let x = 19; x <= 28; x += 1) {
+    if (world.get(x, 156) === B.GLOAM) world.set(x, 156, B.STONE);
+  }
+
+  // Structure in the cavern: a pillar, stalactites and a rubble pile.
+  carve(game, 17, 160, 17, 168, B.GLOAM);
+  world.set(17, 164, B.VOIDOPAL);
+  world.set(17, 165, B.SUNSTONE);
+  world.set(12, 158, B.GLOAM);
+  world.set(12, 159, B.GLOAM);
+  world.set(7, 158, B.STONE);
+  world.set(7, 159, B.STONE);
+  world.set(15, 159, B.GLOAM);
+  world.set(15, 160, B.GLOAM);
+  world.set(11, 168, B.GRIT);
+  world.set(12, 168, B.GRIT);
+  world.set(13, 168, B.STONE);
+  world.set(14, 168, B.GRIT);
+  world.set(12, 167, B.SAND);
+  world.set(13, 167, B.STONE);
+  world.set(3, 166, B.SUNSTONE);
+  world.set(3, 167, B.SUNSTONE);
+  world.set(5, 169, B.SUNSTONE);
+
+  // Rich walls: the shaft crosses a cluster of deep seams.
+  world.set(3, 160, B.VOIDOPAL);
+  world.set(3, 161, B.VOIDOPAL);
+  world.set(3, 163, B.STARSTEEL);
+  world.set(3, 164, B.STARSTEEL);
+  world.set(19, 156, B.STARSTEEL);
+  world.set(19, 157, B.VOIDOPAL);
+  world.set(19, 161, B.SUNSTONE);
+  world.set(19, 162, B.SUNSTONE);
+  world.set(19, 166, B.AMARANTH);
+  world.set(19, 167, B.AMARANTH);
+  world.set(7, 157, B.STARSTEEL);
+  world.set(12, 156, B.VOIDOPAL);
+  world.set(14, 165, B.SUNSTONE);
+  world.set(13, 169, B.VOIDEMERALD);
+
+  // A broken sift pocket above the shelf.
+  world.set(5, 163, B.SAND);
+  world.set(6, 163, B.SAND);
+  world.set(7, 163, B.SAND);
+
+  stand(game, cx, 169);
+  game.player.facing = 1;
+  game.day = 9;
+  game.dayTime = 41;
+  game.bestDepth = 330;
+  setGems(game, [2, 2, 1, 1, 1, 1, 0]);
+  setInventory(game, [24, 12, 9, 31, 18]);
+  game.selected = 4;
+  game.stats.mined = 308;
+  game.stats.placed = 71;
+  game.input.mouse.inside = false;
+
+  // Sift falling from a broken shelf, caught mid-drop.
+  world.falling.push({ x: 6, type: B.SAND, y: 164.4, vy: 90, spin: 1, drift: 0.04 });
+  world.falling.push({ x: 15, type: B.GRIT, y: 158.2, vy: 110, spin: -1, drift: -0.04 });
+
+  game.toast('Void Emerald: rows 166–168 only', GEMS[6].colors[1]);
+  game.toast('Starsteel +1  ·  170 value', GEMS[5].colors[1]);
+  game.toast('The floor is voidrock — nothing digs deeper', '#8b94a8');
+  game.shotTick = (g, dt) => {
+    if (g.time % 1.2 < dt) {
+      g.effects.burst(3.5 * TILE, 161 * TILE, GEMS[4].colors, 3, {
+        speed: 50, life: 0.9, gravity: 90, glow: true,
+      });
+      g.effects.burst(13.5 * TILE, 169 * TILE, GEMS[6].colors, 2, {
+        speed: 40, life: 1.1, gravity: 40, glow: true,
+      });
+    }
+  };
 }
 
-export function stageShot(name, game) {
-  game.reset();
-  game.run.mode = MODE_TITLE;
-  if (name === 'mining' || name === 'play') {
-    game.run.mode = MODE_PLAY;
-    return { mouse: miningScene(game), best: 0 };
-  }
-  if (name === 'build') {
-    game.run.mode = MODE_PLAY;
-    return { mouse: buildScene(game), best: 0 };
-  }
-  if (name === 'log') {
-    game.run.mode = MODE_PLAY;
-    return { mouse: logScene(game), best: 0 };
-  }
-  return { mouse: { x: TILE * 2, y: TILE * 2 }, best: 0 };
+function shotLog(game) {
+  game.start(31);
+  const { world } = game;
+  const cx = 19;
+  carve(game, cx - 6, 101, cx + 8, 108);
+  carve(game, cx - 6, 109, cx + 8, 110, B.GLOAM);
+  carve(game, cx - 7, 110, cx - 7, 112);
+  world.set(cx + 3, 105, B.SUNSTONE);
+  world.set(cx + 3, 104, B.SUNSTONE);
+  world.set(cx + 7, 106, B.AMARANTH);
+  world.set(cx - 2, 100, B.VOIDOPAL);
+  world.set(cx + 7, 102, B.COBALTITE);
+
+  stand(game, cx, 109);
+  game.day = 6;
+  game.dayTime = 12;
+  game.bestDepth = 262;
+  setGems(game, [4, 3, 2, 1, 1, 0, 0]);
+  setInventory(game, [17, 8, 5, 26, 13]);
+  game.stats.mined = 214;
+  game.stats.placed = 46;
+  game.logOpen = true;
+  game.input.mouse.inside = false;
 }

@@ -1,255 +1,448 @@
-// The rules of a run: the world, the delver, the carried blocks and hotbar, the day clock, the six
-// gems found, the hearts, the haze, and how a run ends (the Void Emerald, or nothing left to lose).
-// One step advances the falling ground, the body, mining and placing, and the day counter, which
-// seeds a fresh vein each time it turns: deeper days mean rarer ore.
+// DEEPDELVE's rules: the dive, the dawn, mining and placing, the collection,
+// and the two ways a run ends. State lives here; drawing lives elsewhere.
+
 import {
-  BLOCKS, CLAY, DAY_SECONDS, GEMS, GLOWCAP, GRANITE, GRAVEL, HAZE_DEPTH, HAZE_EVERY, HOTBAR, INVULN,
-  LOAM, MAX_HEARTS, ORE, PLAYER, ROPE, SAND, SHALE, START_DAY, TILE, VAULT, VIEW,
+  TILE, WORLD_H, REACH, DAY_SECONDS, MAX_STACK, PLACE_SLOTS, GEMS, BLOCKS,
+  B, depthMeters, gemForBlock, isOre,
 } from './config.js';
-import { createWorld } from './world.js';
-import { createPlayer } from './player.js';
-import { createEffects } from './effects.js';
+import { World } from './world.js';
+import { Player } from './player.js';
+import { Effects } from './effects.js';
+import { Camera } from './render.js';
+import { clamp } from './rng.js';
 
-export const MODE_TITLE = 'title';
-export const MODE_PLAY = 'play';
-export const MODE_PAUSED = 'paused';
-export const MODE_WON = 'won';
-export const MODE_LOST = 'lost';
-
-const START_CARRIED = { [LOAM]: 14, [CLAY]: 8, [SHALE]: 0, [GRANITE]: 0, [SAND]: 0, [GRAVEL]: 0, [ROPE]: 8, [GLOWCAP]: 2 };
-
-export function createGame(random, audio) {
-  const world = createWorld(random);
-  const player = createPlayer(world);
-  const effects = createEffects();
-  const camera = { x: 0, y: 0 };
-  const run = {
-    mode: MODE_TITLE,
-    day: START_DAY,
-    dayTimer: 0,
-    time: 0,
-    hearts: MAX_HEARTS,
-    invuln: 0,
-    score: 0,
-    found: GEMS.map(() => 0),
-    deepest: 0,
-    dug: 0,
-    placed: 0,
-    slot: 0,
-    carried: { ...START_CARRIED },
-    mining: null,
-    hazeClock: 0,
-    message: '',
-    messageLife: 0,
-    hazeWarning: false,
-    shake: 0,
-    logOpen: false,
-  };
-
-  function reset() {
-    world.generate();
-    player.spawn(Math.min(world.width - 3, world.state.mineX + 3));
-    Object.assign(run, {
-      day: START_DAY, dayTimer: 0, time: 0, hearts: MAX_HEARTS, invuln: 0, score: 0,
-      found: GEMS.map(() => 0), deepest: 0, dug: 0, placed: 0, slot: 0,
-      carried: { ...START_CARRIED }, mining: null, hazeClock: 0, hazeWarning: false, shake: 0, logOpen: false,
-    });
-    effects.clear();
-    run.message = '';
-    run.messageLife = 0;
-    camera.x = 0;
-    camera.y = 0;
-    follow(1);
+export class Game {
+  constructor({ canvas, art, audio, hud, renderer, input, seed = 1 }) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.art = art;
+    this.audio = audio;
+    this.hud = hud;
+    this.renderer = renderer;
+    this.input = input;
+    this.seed = seed >>> 0;
+    this.time = 0;
+    this.state = 'title';
+    this.deathFade = 0;
+    this.mineTick = 0;
+    this.shotFreeze = false;
+    this.shotTick = null;
+    this.effects = new Effects();
+    this.resetRun(this.seed);
   }
 
-  function say(text, life = 2.4) {
-    run.message = text;
-    run.messageLife = life;
-  }
+  // ---------------------------------------------------------------- run setup
 
-  /** Ease the camera toward the delver, kept inside the world. */
-  function follow(rate) {
-    const b = player.body;
-    const tx = (b.x + PLAYER.width / 2) * TILE - VIEW.width / 2;
-    const ty = (b.y + PLAYER.height / 2) * TILE - VIEW.height / 2;
-    camera.x += (tx - camera.x) * rate;
-    camera.y += (ty - camera.y) * rate;
-    camera.x = Math.max(0, Math.min(world.width * TILE - VIEW.width, camera.x));
-    camera.y = Math.max(0, Math.min(world.height * TILE - VIEW.height, camera.y));
-  }
+  resetRun(seed) {
+    this.seed = seed >>> 0;
+    this.world = new World(this.seed);
+    this.player = new Player(this.world);
+    this.camera = new Camera();
+    this.camera.setWorldHeight(this.world.h * TILE);
+    this.camera.follow(this.player, true);
 
-  function cellAt(px, py) {
-    return { x: Math.floor((px + camera.x) / TILE), y: Math.floor((py + camera.y) / TILE) };
-  }
+    this.inventory = {};
+    for (const id of PLACE_SLOTS) this.inventory[id] = 0;
+    this.inventory[B.LOAM] = 10;
+    this.inventory[B.STONE] = 6;
+    this.selected = 0;
 
-  /** Hurt the delver for one heart, unless the last hit still rings. */
-  function hurt(reason, knock = true) {
-    if (run.invuln > 0 || run.mode !== MODE_PLAY) return;
-    run.hearts -= 1;
-    run.invuln = INVULN;
-    run.shake = 12;
-    audio.hurt();
-    say(reason, 2.6);
-    const b = player.body;
-    effects.burst(b.x + PLAYER.width / 2, b.y + PLAYER.height / 2, '#ff5a5a', 14, 3.2, 0.5);
-    if (knock) b.vy = -7;
-    if (run.hearts <= 0) {
-      run.hearts = 0;
-      run.mode = MODE_LOST;
-      audio.lose();
-    }
-  }
+    this.gemCounts = {};
+    for (const gem of GEMS) this.gemCounts[gem.key] = 0;
 
-  /** Finish a dig at a cell: collect its block or gem, with sparks, sound and a floating number. */
-  function breakCell(cx, cy) {
-    const id = world.get(cx, cy);
-    const taken = world.dig(cx, cy);
-    if (taken === 0) return false;
-    run.dug += 1;
-    const def = BLOCKS[taken];
-    const tier = taken > ORE ? taken - ORE : 0;
-    const px = cx + 0.5;
-    const py = cy + 0.5;
-    if (tier) {
-      const gem = GEMS[tier - 1];
-      run.found[tier - 1] += 1;
-      run.score += gem.value;
-      effects.sparkle(px, py, gem.color, 14 + tier * 3);
-      effects.text(px, py, `+${gem.value}`, gem.glow);
-      audio.gem(tier);
-      if (tier === 6) {
-        if (world.state.voidAt) world.state.voidAt.found = true;
-        run.mode = MODE_WON;
-        say('The Void Emerald is yours.', 6);
-        audio.win();
-      } else if (tier >= 4) {
-        say(`${gem.name}! ${gem.value} points`, 3);
+    this.day = 1;
+    this.dayTime = 0;
+    this.bestDepth = 0;
+    this.stats = { mined: 0, placed: 0 };
+    this.toasts = [];
+    this.banner = null;
+    this.logOpen = false;
+    this.paused = false;
+    this.mineTarget = null;
+    this.mineProgress = 0;
+    this.mineSwing = 0;
+    this.mineKey = null;
+    this.flash = 0;
+    this.deathFade = 0;
+    this.deathCause = '';
+    this.effects.particles.length = 0;
+    this.effects.texts.length = 0;
+
+    this.world.onLand = (landed) => {
+      const player = this.player;
+      if (this.state !== 'play') return;
+      if (player.placeFootprint(landed.x, landed.y)) {
+        player.hurt(1, 'crushed');
+        this.effects.burst(
+          landed.x * TILE + TILE / 2,
+          landed.y * TILE + TILE / 2,
+          ['#c9ab74', '#8a7454'], 10,
+        );
       }
+    };
+  }
+
+  start(seed = (Math.random() * 0xffffff) | 0) {
+    this.resetRun(seed);
+    this.state = 'play';
+    this.audio.ensure();
+    this.toast('Find all seven gems. The floor hides the last.', '#ffd98a');
+  }
+
+  toTitle(seed = this.seed) {
+    this.resetRun(seed);
+    this.state = 'title';
+  }
+
+  restart() {
+    this.start();
+  }
+
+  // --------------------------------------------------------------- read-only
+
+  get score() {
+    return GEMS.reduce((sum, gem) => sum + gem.value * (this.gemCounts[gem.key] ?? 0), 0);
+  }
+
+  get foundCount() {
+    return GEMS.filter((gem) => (this.gemCounts[gem.key] ?? 0) > 0).length;
+  }
+
+  get surge() {
+    return 1 + Math.min(4.4, (this.day - 1) * 0.22);
+  }
+
+  // ------------------------------------------------------------------- input
+
+  handleInput() {
+    const input = this.input;
+
+    if (input.hit('KeyM')) {
+      const muted = this.audio.toggleMute();
+      this.toast(muted ? 'Sound off' : 'Sound on', '#8b94a8');
+    }
+
+    if (this.state === 'title') {
+      if (input.clickedLeft || input.anyHit(['Space', 'Enter'])) {
+        this.audio.ensure();
+        this.start();
+      }
+      return;
+    }
+
+    if (this.state === 'dead' || this.state === 'win') {
+      if (input.clickedLeft || input.anyHit(['KeyR', 'Enter', 'Space'])) this.restart();
+      return;
+    }
+
+    if (input.hit('KeyP')) {
+      this.paused = !this.paused;
+      this.audio.click();
+      return;
+    }
+    if (this.paused) return;
+
+    if (input.hit('KeyE') || (this.logOpen && input.hit('Escape'))) {
+      this.logOpen = !this.logOpen;
+      this.audio.click();
+      return;
+    }
+    if (this.logOpen) {
+      if (input.clickedLeft) {
+        this.logOpen = false;
+        this.audio.click();
+      }
+      return;
+    }
+
+    if (input.clickedLeft) this.audio.ensure();
+
+    for (let i = 0; i < PLACE_SLOTS.length; i += 1) {
+      if (input.hit(`Digit${i + 1}`) || input.hit(`Numpad${i + 1}`)) {
+        this.selected = i;
+        this.audio.click();
+        this.placeAtCursor();
+      }
+    }
+
+    if (input.clickedRight) this.placeAtCursor();
+    if (input.hit('KeyR') && this.player.health <= 0) this.restart();
+  }
+
+  // ------------------------------------------------------------------ mining
+
+  tileUnderCursor() {
+    if (!this.input.mouse.inside) return null;
+    const x = Math.floor(this.input.mouse.x / TILE);
+    const y = Math.floor((this.input.mouse.y + this.camera.y) / TILE);
+    if (x < 0 || x >= this.world.w || y < 0 || y >= this.world.h) return null;
+    return { x, y };
+  }
+
+  inReach(tx, ty) {
+    const dx = (tx + 0.5) * TILE - this.player.centerX;
+    const dy = (ty + 0.5) * TILE - this.player.centerY;
+    return Math.hypot(dx, dy) <= REACH * TILE;
+  }
+
+  updateMining(dt) {
+    if (this.shotFreeze) return;
+    const tile = this.tileUnderCursor();
+    const id = tile ? this.world.get(tile.x, tile.y) : B.AIR;
+    const hard = tile ? this.world.hardnessOf(tile.x, tile.y) : Infinity;
+    const valid = tile && id !== B.AIR && hard !== Infinity && this.inReach(tile.x, tile.y);
+    this.mineTarget = valid ? tile : null;
+
+    if (!valid) {
+      this.mineProgress = 0;
+      this.mineKey = null;
+      this.mineSwing = 0;
+      return;
+    }
+
+    if (this.input.mouse.left) {
+      const key = `${tile.x},${tile.y}`;
+      if (key !== this.mineKey) {
+        this.mineKey = key;
+        this.mineProgress = 0;
+      }
+      this.mineSwing += dt;
+      this.mineProgress += dt / hard;
+      this.mineTick -= dt;
+      if (this.mineTick <= 0) {
+        this.mineTick = 0.12;
+        const block = BLOCKS[id];
+        const gem = gemForBlock(id);
+        const colors = gem ? gem.colors : block.tone;
+        this.effects.burst(
+          (tile.x + 0.5) * TILE,
+          (tile.y + 0.5) * TILE,
+          colors, 2,
+          { speed: 55, life: 0.35, size: 2, gravity: 260 },
+        );
+        this.audio.dig(gem ? 'gloam' : block.name.toLowerCase());
+      }
+      if (this.mineProgress >= 1) this.finishMining(tile.x, tile.y);
     } else {
-      effects.burst(px, py, def.shades[0], 7, 2.4, 0.5);
-      audio.breakBlock(taken === SAND || taken === GRAVEL);
-      if (taken in run.carried) run.carried[taken] += 1;
-      if (taken === LOAM) run.carried[CLAY] += 1;
+      this.mineProgress = 0;
+      this.mineKey = null;
+      this.mineSwing *= 0.7;
     }
-    return true;
   }
 
-  function placeAt(cx, cy) {
-    const id = HOTBAR[run.slot];
-    if (!id || run.carried[id] <= 0) return false;
-    if (!player.reaches(cx, cy) || player.overlaps(cx, cy)) return false;
-    if (!world.place(cx, cy, id)) return false;
-    run.carried[id] -= 1;
-    run.placed += 1;
-    effects.burst(cx + 0.5, cy + 0.5, BLOCKS[id].shades[0], 4, 1.3, 0.3);
-    audio.place();
-    return true;
-  }
+  finishMining(x, y) {
+    const id = this.world.breakTile(x, y);
+    if (!id) return;
+    const px = (x + 0.5) * TILE;
+    const py = (y + 0.5) * TILE;
+    const gem = gemForBlock(id);
+    this.stats.mined += 1;
+    this.mineProgress = 0;
+    this.mineKey = null;
 
-  /** The day turns: the deep seeds a new vein and everything rare gets a little likelier. */
-  function newDay() {
-    run.day += 1;
-    const luck = run.day - START_DAY;
-    const bloom = world.bloom(luck);
-    audio.day();
-    audio.bloom();
-    if (bloom) {
-      const gem = GEMS[bloom.tier - 1];
-      say(`Day ${run.day.toLocaleString('en-US')} · the deep stirs: a ${gem.name} vein wakes at ${bloom.depth} m`, 4.2);
-      effects.sparkle(bloom.x + 0.5, bloom.y + 0.5, gem.color, 10);
+    if (gem) {
+      this.collectGem(gem, px, py);
     } else {
-      say(`Day ${run.day.toLocaleString('en-US')} · the deep stirs`, 3);
+      const block = BLOCKS[id];
+      if (block.placeable) {
+        this.inventory[id] = Math.min(MAX_STACK, (this.inventory[id] ?? 0) + 1);
+      }
+      this.audio.dig(block.name.toLowerCase());
+      this.effects.burst(px, py, block.tone, 12, { speed: 150, life: 0.6 });
+      this.effects.shake(1.6);
     }
-    if (luck >= 1 && luck % 4 === 0) say(`Day ${run.day.toLocaleString('en-US')} · rare finds run ${luck} days deep`, 3.4);
+
+    if (id === B.STONE || id === B.CLAY || id === B.GLOAM) {
+      const bloom = this.world.maybeBloom(x, y, this.surge);
+      if (bloom) {
+        this.toast(`A ${bloom.name} vein blooms in the fresh rock!`, bloom.colors[1]);
+        this.effects.burst(px, py, bloom.colors, 10, { speed: 90, glow: true, life: 0.8 });
+        this.audio.gem(bloom.pitch * 0.75);
+      }
+    }
+
+    this.checkWin();
   }
 
-  /** One step of play. */
-  function step(dt, controls) {
-    if (run.mode !== MODE_PLAY || run.logOpen) return;
-    run.time += dt;
-    run.invuln = Math.max(0, run.invuln - dt);
-    run.messageLife = Math.max(0, run.messageLife - dt);
-    run.shake = Math.max(0, (run.shake ?? 0) - dt * 40);
-    effects.update(dt);
+  collectGem(gem, px, py) {
+    const first = (this.gemCounts[gem.key] ?? 0) === 0;
+    this.gemCounts[gem.key] = (this.gemCounts[gem.key] ?? 0) + 1;
+    this.audio.gem(gem.pitch, gem.block === B.VOIDEMERALD);
+    this.effects.burst(px, py, gem.colors, 16, { speed: 130, glow: true, life: 0.9 });
+    this.effects.floatText(px, py - 10, `+1 ${gem.name}`, gem.colors[1]);
+    this.effects.shake(gem.block === B.VOIDEMERALD ? 9 : 3);
+    this.toast(`${gem.name} +1  ·  ${gem.value} value`, gem.colors[1]);
+    if (first) this.toast(`NEW GEM: ${gem.name} — ${gem.hint}`, gem.glow);
 
-    run.dayTimer += dt;
-    if (run.dayTimer >= DAY_SECONDS) {
-      run.dayTimer -= DAY_SECONDS;
-      newDay();
+    if (gem.block === B.VOIDEMERALD) {
+      this.banner = {
+        text: 'THE VOID EMERALD',
+        sub: 'The mine floor gives up its only secret.',
+        life: 3.4,
+      };
     }
-
-    // Falling ground: loose blocks drop a tile at a time and can catch the delver on the head.
-    const landed = world.settle(dt);
-    if (landed.length) {
-      const bodyCells = player.cells().map(([x, y]) => `${x},${y}`);
-      for (const cell of landed) {
-        if (!bodyCells.includes(`${cell.x},${cell.y}`)) continue;
-        if (cell.burned) {
-          effects.burst(cell.x + 0.5, cell.y + 0.5, '#ff9a4a', 8, 2, 0.4);
-          hurt('Sift fell into a vent and flared');
-        } else {
-          hurt('Rubble came down on you');
-        }
-      }
-    }
-
-    const wasGround = player.body.onGround;
-    const touch = player.update(dt, controls.move, controls.jump, controls.up, controls.down);
-    if (touch === 'ember') hurt('Burned on an ember vent');
-    if (!wasGround && player.body.onGround) audio.land();
-
-    const b = player.body;
-    const depth = world.depthAt(Math.floor(b.x + PLAYER.width / 2), Math.floor(b.y + PLAYER.height));
-    run.deepest = Math.max(run.deepest, depth);
-
-    // The void haze: the last stretch to the Void Emerald costs hearts for every breath spent there.
-    if (depth >= HAZE_DEPTH) {
-      run.hazeClock += dt;
-      if (!run.hazeWarning) {
-        run.hazeWarning = true;
-        say('Void haze. It is eating you. Take what is here and climb.', 4.4);
-      }
-      if (run.hazeClock >= HAZE_EVERY) {
-        run.hazeClock = 0;
-        hurt('The void haze gnaws at you');
-      }
-    } else {
-      run.hazeClock = 0;
-      run.hazeWarning = false;
-    }
-
-    if (controls.slot >= 0) run.slot = controls.slot;
-
-    const cell = cellAt(controls.mouse.x, controls.mouse.y);
-    const inReach = player.reaches(cell.x, cell.y);
-    if (controls.dig && inReach && run.mode === MODE_PLAY) {
-      const id = world.get(cell.x, cell.y);
-      const def = BLOCKS[id];
-      if (id !== 0 && id !== VAULT && def.hard !== Infinity) {
-        if (!run.mining || run.mining.x !== cell.x || run.mining.y !== cell.y) {
-          run.mining = { x: cell.x, y: cell.y, progress: 0, total: def.hard };
-        }
-        run.mining.progress += dt;
-        audio.pick();
-        if (run.mining.progress >= def.hard) {
-          breakCell(cell.x, cell.y);
-          world.settle(1); // whatever was held up by the block lets go at once
-          run.mining = null;
-        }
-      } else {
-        run.mining = null;
-      }
-    } else {
-      run.mining = null;
-    }
-    if (controls.place) {
-      if (placeAt(cell.x, cell.y)) run.mining = null;
-      controls.place = false;
-    }
-
-    follow(0.16);
   }
 
-  reset();
-  return { world, player, run, camera, effects, reset, step, follow, cellAt, placeAt, breakCell, hurt, say };
+  // ----------------------------------------------------------------- placing
+
+  placeAtCursor() {
+    const tile = this.tileUnderCursor();
+    if (!tile || !this.input.mouse.inside) return;
+    const id = PLACE_SLOTS[this.selected];
+    const block = BLOCKS[id];
+    if ((this.inventory[id] ?? 0) <= 0) {
+      this.toast(`No ${block.name} left — mine some first.`, '#ff8a8a');
+      return;
+    }
+    if (!this.inReach(tile.x, tile.y)) {
+      this.toast('Too far to reach.', '#ff8a8a');
+      return;
+    }
+    if (this.world.get(tile.x, tile.y) !== B.AIR) return;
+    if (this.player.placeFootprint(tile.x, tile.y)) {
+      this.toast('You are standing there.', '#ff8a8a');
+      return;
+    }
+    const supported =
+      this.world.isSolid(tile.x - 1, tile.y) ||
+      this.world.isSolid(tile.x + 1, tile.y) ||
+      this.world.isSolid(tile.x, tile.y - 1) ||
+      this.world.isSolid(tile.x, tile.y + 1);
+    if (!supported) {
+      this.toast('Needs a wall or floor to hold it.', '#ff8a8a');
+      return;
+    }
+
+    this.world.set(tile.x, tile.y, id);
+    this.inventory[id] -= 1;
+    this.stats.placed += 1;
+    this.audio.place();
+    this.effects.burst(
+      (tile.x + 0.5) * TILE,
+      (tile.y + 0.5) * TILE,
+      block.tone, 6,
+      { speed: 70, life: 0.4 },
+    );
+  }
+
+  // ---------------------------------------------------------------- the clock
+
+  updateTimers(dt) {
+    for (let i = this.toasts.length - 1; i >= 0; i -= 1) {
+      this.toasts[i].life -= dt;
+      if (this.toasts[i].life <= 0) this.toasts.splice(i, 1);
+    }
+    if (this.banner) {
+      this.banner.life -= dt;
+      if (this.banner.life <= -0.4) this.banner = null;
+    }
+    if (this.flash > 0) this.flash = Math.max(0, this.flash - dt * 2.2);
+  }
+
+  updateDay(dt) {
+    this.dayTime += dt;
+    if (this.dayTime < DAY_SECONDS) return;
+    this.dayTime -= DAY_SECONDS;
+    this.day += 1;
+    this.dawn();
+  }
+
+  dawn() {
+    const veins = this.world.dailyStir(this.day, this.player.row);
+    const seams = veins.reduce((sum, vein) => sum + vein.count, 0);
+    this.audio.day();
+    this.banner = {
+      text: `DAY ${this.day}`,
+      sub: seams > 0
+        ? `The deep stirs — ${seams} fresh seams open. Vein growth +${Math.round((this.surge - 1) * 100)}%`
+        : `The deep stirs. Vein growth +${Math.round((this.surge - 1) * 100)}%`,
+      life: 3.2,
+    };
+    if (this.player.health < 5) {
+      this.player.heal(1);
+      this.toast('You catch your breath at dawn. +1 heart', '#39ff9e');
+    }
+    // Show nearest new vein so the player knows where the night went.
+    const near = veins
+      .slice()
+      .sort((a, b) => Math.abs(a.row - this.player.row) - Math.abs(b.row - this.player.row))[0];
+    if (near) {
+      this.toast(`${near.gem.name} seams opened around ${depthMeters(near.row)} m`, near.gem.colors[1]);
+    }
+  }
+
+  // -------------------------------------------------------------------- ends
+
+  checkWin() {
+    if (this.state !== 'play') return;
+    if (this.foundCount < GEMS.length) return;
+    this.state = 'win';
+    this.deathFade = 0;
+    this.audio.win();
+    this.banner = null;
+    this.effects.shake(6);
+  }
+
+  die(cause) {
+    if (this.state !== 'play') return;
+    this.state = 'dead';
+    this.deathCause = cause;
+    this.deathFade = 0;
+    this.audio.death();
+    this.effects.shake(10);
+  }
+
+  // ------------------------------------------------------------------ update
+
+  update(dt) {
+    const step = Math.min(dt, 0.05);
+    this.time += step;
+    this.effects.update(step);
+    this.updateTimers(step);
+    this.handleInput();
+
+    if (this.state === 'play' && !this.paused && !this.logOpen) {
+      this.updateDay(step);
+      this.player.update(step, this.input);
+      this.world.update(step);
+      this.updateMining(step);
+      this.camera.follow(this.player);
+      this.camera.update(step);
+      this.bestDepth = Math.max(this.bestDepth, depthMeters(this.player.row));
+
+      if (this.player.hurtThisFrame > 0) {
+        this.audio.hurt();
+        this.effects.shake(6);
+        this.flash = 1;
+        this.toast(
+          this.player.hurtCause === 'crushed' ? 'CRUSHED!' : 'That landing hurt.',
+          '#ff8a8a',
+        );
+      }
+      if (this.player.health <= 0) {
+        this.die(this.player.hurtCause === 'crushed'
+          ? 'Falling sift buried you in the dark.'
+          : 'You fell too far and the dark kept you.');
+      }
+      this.checkWin();
+    } else if (this.state === 'title') {
+      this.camera.y = 0;
+      this.player.walk += step * 0.6;
+    } else if (this.state === 'dead' || this.state === 'win') {
+      this.deathFade += step;
+    }
+
+    if (this.shotTick) this.shotTick(this, step);
+    this.input.endFrame();
+  }
+
+  render() {
+    this.renderer.drawScene(this);
+    this.hud.draw(this);
+  }
+
+  toast(text, color = '#f3e8cf') {
+    this.toasts.unshift({ text, color, life: 2.6 });
+    if (this.toasts.length > 4) this.toasts.pop();
+  }
 }

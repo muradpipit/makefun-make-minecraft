@@ -1,68 +1,111 @@
-// Tiny visual feedback: rock chips, gem sparks, ember motes, floating score text and the screen
-// shake that goes with a hit. Particles are plain objects in tile space; the renderer paints them.
-export function createEffects() {
-  const particles = [];
-  const floaters = [];
+// Dust, sparks, floating pickups and screen shake: feedback for every swing,
+// every gem and every hard landing.
 
-  function burst(x, y, color, count, spread = 2.2, life = 0.6) {
+import { TILE } from './config.js';
+
+export class Effects {
+  constructor() {
+    this.particles = [];
+    this.texts = [];
+    this.shakeTime = 0;
+    this.shakePower = 0;
+    this.moteTime = 0;
+  }
+
+  burst(px, py, colors, count = 10, opts = {}) {
+    const { speed = 120, gravity = 520, size = 3, life = 0.7, spread = Math.PI * 2 } = opts;
     for (let i = 0; i < count; i += 1) {
-      const angle = Math.random() * Math.PI * 2;
-      const speed = Math.random() * spread;
-      particles.push({
-        x, y,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 1.2,
-        size: 2 + Math.random() * 3.5,
-        color,
-        life: life * (0.6 + Math.random() * 0.7),
+      const angle = Math.random() * spread - spread / 2 - Math.PI / 2;
+      const power = speed * (0.35 + Math.random() * 0.9);
+      this.particles.push({
+        x: px,
+        y: py,
+        vx: Math.cos(angle) * power + (Math.random() - 0.5) * 60,
+        vy: Math.sin(angle) * power,
+        gravity,
+        life: life * (0.6 + Math.random() * 0.8),
         max: life,
-        gravity: 12,
-        glow: false,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        size: size * (0.6 + Math.random() * 0.9),
+        glow: Boolean(opts.glow),
       });
     }
   }
 
-  function sparkle(x, y, color, count = 10) {
-    for (let i = 0; i < count; i += 1) {
-      const angle = Math.random() * Math.PI * 2;
-      const speed = 0.6 + Math.random() * 2.6;
-      particles.push({
-        x, y,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 0.6,
-        size: 1.5 + Math.random() * 2.5,
-        color,
-        life: 0.7 + Math.random() * 0.7,
-        max: 1.4,
-        gravity: -0.4,
-        glow: true,
-      });
-    }
+  floatText(px, py, text, color = '#ffe9a8') {
+    this.texts.push({ x: px, y: py, text, color, life: 1.3, max: 1.3, vy: -34 });
   }
 
-  function text(x, y, label, color = '#ffffff') {
-    floaters.push({ x, y, label, color, life: 1.4, max: 1.4 });
+  shake(power) {
+    this.shakePower = Math.max(this.shakePower, power);
+    this.shakeTime = Math.max(this.shakeTime, 0.22);
   }
 
-  function update(dt) {
-    for (let i = particles.length - 1; i >= 0; i -= 1) {
-      const p = particles[i];
+  update(dt) {
+    for (let i = this.particles.length - 1; i >= 0; i -= 1) {
+      const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) {
-        particles.splice(i, 1);
+        this.particles.splice(i, 1);
         continue;
       }
       p.vy += p.gravity * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
     }
-    for (let i = floaters.length - 1; i >= 0; i -= 1) {
-      const f = floaters[i];
-      f.life -= dt;
-      f.y -= dt * 1.4;
-      if (f.life <= 0) floaters.splice(i, 1);
+    for (let i = this.texts.length - 1; i >= 0; i -= 1) {
+      const t = this.texts[i];
+      t.life -= dt;
+      t.y += t.vy * dt;
+      t.vy *= Math.pow(0.2, dt);
+      if (t.life <= 0) this.texts.splice(i, 1);
     }
+    this.shakeTime = Math.max(0, this.shakeTime - dt);
+    if (this.shakeTime === 0) this.shakePower *= Math.pow(0.001, dt);
+    this.moteTime += dt;
   }
 
-  return { particles, floaters, burst, sparkle, text, update, clear() { particles.length = 0; floaters.length = 0; } };
+  shakeOffset() {
+    if (this.shakePower < 0.2) return { x: 0, y: 0 };
+    return {
+      x: (Math.random() - 0.5) * this.shakePower,
+      y: (Math.random() - 0.5) * this.shakePower,
+    };
+  }
+
+  draw(ctx, camera) {
+    for (const p of this.particles) {
+      const alpha = Math.max(0, Math.min(1, p.life / p.max));
+      ctx.globalAlpha = alpha;
+      if (p.glow) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x - p.size, p.y - camera.y - p.size, p.size * 2, p.size * 2);
+        ctx.globalCompositeOperation = 'source-over';
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y - camera.y, p.size, p.size);
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 15px ui-monospace, monospace';
+    for (const t of this.texts) {
+      const alpha = Math.max(0, Math.min(1, t.life / t.max));
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillText(t.text, t.x + 1, t.y - camera.y + 1);
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, t.x, t.y - camera.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+export function dustAt(px, py, colors) {
+  return {
+    x: px + (Math.random() - 0.5) * TILE,
+    y: py + (Math.random() - 0.5) * TILE,
+    colors,
+  };
 }
