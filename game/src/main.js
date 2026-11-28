@@ -1,4 +1,4 @@
-// Boot and the one loop: input is read every frame, play advances in fixed 1/60 s steps and the
+// Boot and the main loop: input is read every frame, play advances in fixed 1/60 s steps and the
 // renderer paints the result. Title, play, paused, log, won and lost screens live in those modules.
 //
 // ?seed=N fixes the world. ?shot=title|mining|build|log (with &seed=N) stages that scene instead of

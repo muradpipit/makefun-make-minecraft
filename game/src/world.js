@@ -4,7 +4,7 @@
 // seed a fresh vein each day ("blooms"), which is the twist's engine: the world keeps offering ore.
 import {
   AIR, BASALT, BLOCKS, CLAY, DUSKSTONE, EMBER, GEMS, GLOWCAP, GRANITE, GRAVEL, LOAM, ORE,
-  ORE_BY_TIER, ROPE, SAND, SHALE, VAULT, WORLD, depthOf, tierOf,
+  ROPE, SAND, SHALE, VAULT, WORLD, depthOf, tierOf,
 } from './config.js';
 import { cellNoise } from './random.js';
 

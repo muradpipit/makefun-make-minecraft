@@ -1,5 +1,5 @@
-// A small seeded random number generator (mulberry32): the same seed always generates the same
-// world, which is what makes the screenshot scenes and the shared worlds repeatable.
+// A small seeded generator (mulberry32): the same seed always builds the same world, which is what
+// makes the screenshot scenes and the shared worlds repeatable.
 export function createRandom(seed) {
   let a = seed | 0;
   return function random() {

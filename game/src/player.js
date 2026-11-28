@@ -1,5 +1,5 @@
 // The delver: a small box that walks, jumps, falls and climbs rope through the block grid, stopped
-// by solid cells on each axis in turn. It also answers whether a cell is in reach or inside it.
+// by solid cells one axis at a time. It also answers whether a cell is in reach or inside it.
 import { EMBER, PLAYER } from './config.js';
 
 export function createPlayer(world) {

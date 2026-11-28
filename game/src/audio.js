@@ -1,4 +1,4 @@
-// Every sound in DEEPDELVE is synthesised here, on the fly, with the Web Audio API: no files, no
+// Every DEEPDELVE sound is synthesised here, on the fly, with the Web Audio API: no files, no
 // samples. Noise bursts are picks and thuds, short tones are chimes and hurt, and low swells are the
 // deep turning over at the start of a new day. The context starts on the first gesture (the click on
 // the title screen), so a browser never blocks it.

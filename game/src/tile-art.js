@@ -1,6 +1,6 @@
-// Pre-rendered art: four texture variants of every block, the halo used for lamp and gem light, and
-// the soft hole punched in the dark layer. Drawing a block becomes one drawImage instead of a dozen
-// paths, which keeps the shaft fast, and a block's flecks stay put as the camera moves because each
+// Pre-rendered art: four faces of every block, the halo used for lamp and gem light, and the soft
+// hole punched in the dark layer. Drawing a block becomes one drawImage instead of a dozen paths,
+// which keeps the shaft fast, and a block's flecks stay put as the camera moves because each
 // variant is baked once with a stable seed.
 import { GEMS, GLOWCAP, TILE, tierOf } from './config.js';
 import { cellNoise } from './random.js';

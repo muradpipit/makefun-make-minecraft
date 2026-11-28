@@ -1,4 +1,4 @@
-// Every tuning number of DEEPDELVE in one place: the world's size, its blocks and gem tiers, the
+// The tuning numbers of DEEPDELVE in one place: the world's size, its blocks and gem tiers, the
 // delver's body, the day clock and the light. Tiles are the unit of length, seconds the unit of time.
 
 /** The fixed simulation step, in seconds. */

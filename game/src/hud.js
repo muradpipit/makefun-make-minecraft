@@ -1,4 +1,4 @@
-// The interface, drawn over the world: the depth gauge, the day counter, hearts and score, the six
+// The interface drawn over the world: the depth gauge, the day counter, hearts and score, the six
 // gem chips, the hotbar, the day toast; then the title screen, the pause card, the collection log and
 // the two endings. Everything is drawn with canvas paths and the game's own block and gem art.
 import {

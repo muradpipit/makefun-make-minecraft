@@ -1,6 +1,6 @@
 // The backdrop behind the blocks: a dusk sky over the surface, then the colour of each stratum
 // (clay brown, shale blue, granite violet, basalt, dusk) as the shaft goes down, with faint distant
-// specks so a cave mouth reads as depth rather than a flat hole. Nothing here is a tile.
+// specks so a cave mouth reads as depth rather than a flat hole. None of it is a tile.
 import { TILE, VIEW, WORLD } from './config.js';
 import { cellNoise } from './random.js';
 

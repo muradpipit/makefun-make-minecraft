@@ -1,4 +1,4 @@
-// Painting a frame: the backdrop, the blocks and gems, the delver with a swinging pick, chips and
+// Painting one frame: the backdrop, the blocks and gems, the delver with a swinging pick, chips and
 // sparks, a lamp-lit darkness that deepens with every metre, the aim cell and its mining cracks, and
 // then the HUD and its screens (drawn by hud.js over the world).
 import { GLOWCAP, LAMP, PLAYER, TILE, VIEW, tierOf } from './config.js';

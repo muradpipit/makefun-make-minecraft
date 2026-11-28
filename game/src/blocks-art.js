@@ -1,4 +1,4 @@
-// The drawn look of a single block and of each gem, shared by the world renderer and the HUD: flat
+// The drawn look of one block and of each gem, shared by the world renderer and the HUD: flat
 // colours mixed from the block's three shades, a lit top edge, flecks that never move, and faceted
 // gems with a glow that follows their colour. Original art, all of it drawn here.
 import { BLOCKS, GEMS, GLOWCAP, ORE, ROPE, SAND, GRAVEL, tierOf } from './config.js';

@@ -1,7 +1,7 @@
 // The screenshot scenes behind ?shot=title|mining|build|log. Each starts a fresh world from the seed
-// and then builds a real play state out of the game's own world and rules: a worked face with the
-// pick mid-swing, a hand-dug shaft with rope and landings, seams left in the walls, the day's bloom
-// toast and the collection log. Nothing is painted that the game could not have reached by playing.
+// and then builds a real play state from the game's own world and rules: a worked face with the pick
+// mid-swing, a hand-dug shaft with rope and landings, seams left in the walls, the day's bloom toast
+// and the collection log. Nothing is painted that the game could not have reached by playing.
 import {
   AIR, BLOCKS, CLAY, GEMS, GLOWCAP, GRANITE, LOAM, ORE, PLAYER, ROPE, SAND, SHALE, TILE, WORLD,
 } from './config.js';

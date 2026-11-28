@@ -1,7 +1,7 @@
-// The rules of a run: the world, the delver, the carried blocks and the hotbar, the day clock, the
-// six gems found, the hearts, the haze, and how a run ends (the Void Emerald, or nothing left to
-// lose). One step advances the falling ground, the body, mining and placing, and the day counter,
-// which seeds a fresh vein each time it turns: deeper days mean rarer ore.
+// The rules of a run: the world, the delver, the carried blocks and hotbar, the day clock, the six
+// gems found, the hearts, the haze, and how a run ends (the Void Emerald, or nothing left to lose).
+// One step advances the falling ground, the body, mining and placing, and the day counter, which
+// seeds a fresh vein each time it turns: deeper days mean rarer ore.
 import {
   BLOCKS, CLAY, DAY_SECONDS, GEMS, GLOWCAP, GRANITE, GRAVEL, HAZE_DEPTH, HAZE_EVERY, HOTBAR, INVULN,
   LOAM, MAX_HEARTS, ORE, PLAYER, ROPE, SAND, SHALE, START_DAY, TILE, VAULT, VIEW,

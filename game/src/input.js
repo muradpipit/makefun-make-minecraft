@@ -1,6 +1,6 @@
 // Keyboard and mouse. Held keys walk, jump and climb; the mouse aims at a cell; holding the left
-// button mines and the right button places; 1 to 8 pick a hotbar block. One-shot presses (start,
-// pause, restart, log, mute) are queued as bit flags and taken once by the loop.
+// button mines and the right button places; 1 to 8 choose a hotbar block. One-shot presses (start,
+// pause, restart, log, mute) are queued as bit flags and read once by the loop, never per frame.
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
 export const ACTION_LOG = 4;

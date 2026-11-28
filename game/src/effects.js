@@ -1,4 +1,4 @@
-// Small visual feedback: rock chips, gem sparks, ember motes, floating score text and the screen
+// Tiny visual feedback: rock chips, gem sparks, ember motes, floating score text and the screen
 // shake that goes with a hit. Particles are plain objects in tile space; the renderer paints them.
 export function createEffects() {
   const particles = [];
