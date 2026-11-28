@@ -6,25 +6,25 @@
       "file": "screenshots/1-title.jpg",
       "shot": "title",
       "seed": 7,
-      "caption": "Title screen: the mine at dusk, the seven gems and the controls."
+      "caption": "Title screen: the mine at dusk, the seven stones and the controls."
     },
     {
       "file": "screenshots/2-mining.jpg",
       "shot": "mining",
       "seed": 11,
-      "caption": "Day 4 at 90 m: a worked chamber, cobaltite in the wall, a vein blooming, and the depth rail."
+      "caption": "Day 4 at 144 m: a worked chamber, ore in the face, a cut in progress, the depth gauge and bloom multiplier."
     },
     {
       "file": "screenshots/3-shaft.jpg",
       "shot": "shaft",
       "seed": 23,
-      "caption": "The floor at 330 m: a hand-dug shaft past void opal and starsteel, voidrock beneath, one Void Emerald left."
+      "caption": "The floor at 300 m: a hand-dug shaft past frostsilver and umbralite, with the Void Emerald bed underfoot."
     },
     {
       "file": "screenshots/4-log.jpg",
       "shot": "log",
       "seed": 31,
-      "caption": "The Delve Log: five of seven gems logged with depth hints, vein value and deepest depth."
+      "caption": "The Delve Log: five of seven stones logged, with depth hints and the two still missing."
     }
   ]
 }

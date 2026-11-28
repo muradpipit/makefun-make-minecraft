@@ -1,8 +1,8 @@
-// DEEPDELVE's hand-in program (Node 22, standard library only).
+// DEEPDELVE's hand-in program (Node 22+, standard library only).
 //
-// It copies the playable game and its screenshots into the output directory and
-// writes dossier.json there with make.fun's own library, which is exactly what
-// the scorer rebuilds and compares byte for byte. Locally:
+// It publishes what the game is: the playable files under game/ and the four
+// screenshots, then a dossier.json built with the kit's library, which is the
+// file make.fun's scorer rebuilds and compares byte for byte.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
@@ -11,11 +11,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
-const repoRoot = dirname(fileURLToPath(import.meta.url));
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const here = dirname(fileURLToPath(import.meta.url));
+const destination = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The gate's caps, passed so this program fails in the same places it would.
-const CAPS = {
+// The gate's limits, so this program fails where the gate would.
+const LIMITS = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
@@ -23,34 +23,31 @@ const CAPS = {
   game_path_max_bytes: 1000,
 };
 
-function copyInto(name: string): number {
-  const source = join(repoRoot, name);
-  if (!existsSync(source)) {
-    throw new Error(`missing ${name}/ in the repository at ${repoRoot}`);
-  }
-  const destination = join(outputDir, name);
-  mkdirSync(destination, { recursive: true });
-  cpSync(source, destination, { recursive: true });
-  return countFiles(destination);
+function copyFolder(name) {
+  const from = join(here, name);
+  if (!existsSync(from)) throw new Error(`DEEPDELVE needs ${name}/ at ${here}`);
+  const to = join(destination, name);
+  mkdirSync(to, { recursive: true });
+  cpSync(from, to, { recursive: true });
+  return tally(to);
 }
 
-function countFiles(dir: string): number {
-  let total = 0;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    total += entry.isDirectory() ? countFiles(path) : 1;
+function tally(dir) {
+  let count = 0;
+  for (const item of readdirSync(dir, { withFileTypes: true })) {
+    count += item.isDirectory() ? tally(join(dir, item.name)) : 1;
   }
-  return total;
+  return count;
 }
 
-mkdirSync(outputDir, { recursive: true });
+mkdirSync(destination, { recursive: true });
 
-const gameFiles = copyInto('game');
-const shots = copyInto('screenshots');
+const gameFiles = copyFolder('game');
+const shotFiles = copyFolder('screenshots');
 
-const indexBytes = statSync(join(outputDir, 'game', 'index.html')).size;
-const dossier = buildDossier(outputDir, CAPS);
-writeFileSync(join(outputDir, 'dossier.json'), dossier);
+const indexBytes = statSync(join(destination, 'game', 'index.html')).size;
+const dossier = buildDossier(destination, LIMITS);
+writeFileSync(join(destination, 'dossier.json'), dossier);
 
-console.log(`DEEPDELVE: ${gameFiles} game files, ${shots} screenshots, index.html ${indexBytes} bytes`);
-console.log(`DEEPDELVE: wrote ${join(outputDir, 'dossier.json')} (${dossier.byteLength} bytes)`);
+console.log(`DEEPDELVE: game ${gameFiles} files, screenshots ${shotFiles}, index.html ${indexBytes} bytes`);
+console.log(`DEEPDELVE: dossier ${dossier.byteLength} bytes at ${join(destination, 'dossier.json')}`);
